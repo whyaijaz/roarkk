@@ -1,0 +1,262 @@
+import React, { useEffect, useState } from 'react';
+import { AppShell, type NavPage } from './components/layout/AppShell';
+import { roarkApi } from './lib/api';
+import { INITIAL_ROARK_DATA } from './data/seed';
+import type { RoarkDatabaseState } from './types/roark';
+import { OverviewPage } from './pages/OverviewPage';
+import { ClientsPage } from './pages/ClientsPage';
+import { PipelinePage } from './pages/PipelinePage';
+import { BookingsPage } from './pages/BookingsPage';
+import { CalendarPage } from './pages/CalendarPage';
+import { UniboxPage } from './pages/UniboxPage';
+import { RevenuePage } from './pages/RevenuePage';
+import { SettingsPage, type SettingsSection } from './pages/SettingsPage';
+
+function LoadingSkeleton() {
+  return (
+    <div className="min-h-screen w-full bg-[#121316] p-3 flex gap-3">
+      <div className="hidden md:block w-[74px] shrink-0" />
+      <div className="flex-1 rounded-[30px] bg-white p-8 space-y-6">
+        <div className="h-8 w-44 rounded-xl bg-[#F1F5F9] animate-pulse" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-5 h-64 rounded-[24px] bg-[#EBF3FC]/70 animate-pulse" />
+          <div className="lg:col-span-7 grid grid-cols-3 gap-4">
+            <div className="h-64 rounded-[24px] bg-[#EFEBF9]/70 animate-pulse" />
+            <div className="h-64 rounded-[24px] bg-[#E8F5EE]/70 animate-pulse" />
+            <div className="h-64 rounded-[24px] bg-[#FAF4E1]/70 animate-pulse" />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-7 h-72 rounded-[24px] bg-[#F8FAFC] animate-pulse" />
+          <div className="lg:col-span-5 h-72 rounded-[24px] bg-[#141518]/10 animate-pulse" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [activePage, setActivePage] = useState<NavPage>('Overview');
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('profile');
+  const [data, setData] = useState<RoarkDatabaseState | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isTriggeringAi, setIsTriggeringAi] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    roarkApi
+      .getBootstrap()
+      .then((res) => {
+        if (mounted) {
+          setData(res);
+          setErrorMsg(null);
+        }
+      })
+      .catch((err) => {
+        if (mounted) {
+          console.error('Bootstrap failed:', err);
+          setData(INITIAL_ROARK_DATA);
+          setErrorMsg('Connected with local cache while server refreshes.');
+        }
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  if (!data) {
+    return <LoadingSkeleton />;
+  }
+
+  const unreadThreadCount = data.threads.filter((t) => t.unread).length;
+
+  return (
+    <AppShell
+      activePage={activePage}
+      onNavigate={setActivePage}
+      onNavigateSettingsSection={(section) => {
+        setSettingsSection(section);
+        setActivePage('Settings');
+      }}
+      profile={data.profile}
+      activities={data.activities}
+      leads={data.leads}
+      unreadThreadCount={unreadThreadCount}
+      onSelectLeadFromSearch={() => setActivePage('Pipeline')}
+    >
+      {errorMsg && (
+        <div className="mb-4 rounded-2xl border border-[#FDE68A] bg-[#FAF4E1] px-4 py-2.5 text-xs font-medium text-[#92400E]">
+          {errorMsg}
+        </div>
+      )}
+
+      {activePage === 'Overview' && (
+        <OverviewPage
+          leads={data.leads}
+          ledger={data.ledger}
+          dailyMetrics={data.dailyMetrics}
+          activities={data.activities}
+          onNavigate={setActivePage}
+          isTriggeringAi={isTriggeringAi}
+          onTriggerAiFollowup={async () => {
+            setIsTriggeringAi(true);
+            try {
+              const updated = await roarkApi.triggerAiFollowup();
+              setData(updated);
+            } finally {
+              setIsTriggeringAi(false);
+            }
+          }}
+        />
+      )}
+
+      {activePage === 'Clients' && (
+        <ClientsPage
+          clients={data.clients}
+          onCreateClient={async (payload) => {
+            const updated = await roarkApi.createClient(payload);
+            setData(updated);
+          }}
+        />
+      )}
+
+      {activePage === 'Pipeline' && (
+        <PipelinePage
+          leads={data.leads}
+          onMoveLeadStage={async (leadId, stage) => {
+            // Optimistic immediate UI update before server round-trip completes
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    leads: prev.leads.map((l) =>
+                      l.id === leadId ? { ...l, stage, lastTouch: 'Just now' } : l,
+                    ),
+                  }
+                : prev,
+            );
+            const updated = await roarkApi.updateLeadStage(leadId, stage);
+            setData(updated);
+          }}
+          onCreateLead={async (payload) => {
+            const res = await roarkApi.createLead(payload);
+            setData(res.state);
+          }}
+        />
+      )}
+
+      {activePage === 'Bookings' && (
+        <BookingsPage
+          bookings={data.bookings}
+          team={data.team}
+          onCreateBooking={async (payload) => {
+            const updated = await roarkApi.createBooking(payload);
+            setData(updated);
+          }}
+          onUpdateBooking={async (id, updates) => {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    bookings: prev.bookings.map((b) =>
+                      b.id === id ? { ...b, ...updates } : b,
+                    ),
+                  }
+                : prev,
+            );
+            const updated = await roarkApi.updateBooking(id, updates);
+            setData(updated);
+          }}
+          onBulkUpdateBookings={async (ids, updates) => {
+            const idSet = new Set(ids);
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    bookings: prev.bookings.map((b) =>
+                      idSet.has(b.id) ? { ...b, ...updates } : b,
+                    ),
+                  }
+                : prev,
+            );
+            const updated = await roarkApi.bulkUpdateBookings(ids, updates);
+            setData(updated);
+          }}
+          onOpenCalendar={() => setActivePage('Calendar')}
+        />
+      )}
+
+      {activePage === 'Unibox' && (
+        <UniboxPage
+          threads={data.threads}
+          onSendMessage={async (threadId, body, channel) => {
+            const updated = await roarkApi.sendMessage(threadId, body, channel);
+            setData(updated);
+          }}
+          onMarkThreadRead={async (threadId) => {
+            const updated = await roarkApi.markThreadRead(threadId);
+            setData(updated);
+          }}
+        />
+      )}
+
+      {activePage === 'Calendar' && (
+        <CalendarPage
+          bookings={data.bookings}
+          team={data.team}
+          onCreateBooking={async (payload) => {
+            const updated = await roarkApi.createBooking(payload);
+            setData(updated);
+          }}
+          onUpdateBooking={async (id, updates) => {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    bookings: prev.bookings.map((b) =>
+                      b.id === id ? { ...b, ...updates } : b,
+                    ),
+                  }
+                : prev,
+            );
+            const updated = await roarkApi.updateBooking(id, updates);
+            setData(updated);
+          }}
+        />
+      )}
+
+      {activePage === 'Revenue' && <RevenuePage ledger={data.ledger} />}
+
+      {activePage === 'Settings' && (
+        <SettingsPage
+          profile={data.profile}
+          integrations={data.integrations}
+          team={data.team}
+          billing={data.billing}
+          storageMode={data.storageMode}
+          initialSection={settingsSection}
+          onUpdateProfile={async (updates) => {
+            const updated = await roarkApi.updateProfile(updates);
+            setData(updated);
+          }}
+          onToggleIntegration={async (id, connected) => {
+            const updated = await roarkApi.toggleIntegration(id, connected);
+            setData(updated);
+          }}
+          onUpsertTeamMember={async (member) => {
+            const updated = await roarkApi.upsertTeamMember(member);
+            setData(updated);
+          }}
+          onRemoveTeamMember={async (id) => {
+            const updated = await roarkApi.removeTeamMember(id);
+            setData(updated);
+          }}
+          onUpdateBilling={async (updates) => {
+            const updated = await roarkApi.updateBilling(updates);
+            setData(updated);
+          }}
+        />
+      )}
+    </AppShell>
+  );
+}

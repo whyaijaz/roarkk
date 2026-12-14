@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Mail, MessageSquare, Phone, Send, Sparkles, Wand2 } from 'lucide-react';
+import { AlertCircle, Loader2, Mail, MessageSquare, Phone, Send, Sparkles, Wand2 } from 'lucide-react';
 import type { MessageChannel, UniboxThread } from '../types/roark';
 import { formatCurrency } from '../utils/metrics';
 import { Button } from '../components/ui/primitives';
@@ -8,29 +8,31 @@ interface UniboxPageProps {
   threads: UniboxThread[];
   onSendMessage: (threadId: string, body: string, channel: MessageChannel) => Promise<void>;
   onMarkThreadRead: (threadId: string) => Promise<void>;
-}
-
-function buildAiSuggestedReply(thread: UniboxThread): string {
-  const firstName = thread.leadName.split(' ')[0];
-  if (thread.stage === 'Interested') {
-    return `Hi ${firstName}, yes—we include high-resolution chalk-marked slope photos, EagleView measurements, and Xactimate line-items formatted directly for your adjuster. Would Monday at 10:30 AM work for Derek to stop by?`;
-  }
-  if (thread.stage === 'Estimate Sent') {
-    return `Hi ${firstName}, checking in on the ${formatCurrency(thread.jobValue)} proposal we sent over. Happy to walk through the Class 4 shingle warranty or deductible breakdown on a quick 5-minute call today.`;
-  }
-  return `Hi ${firstName}, your inspection team is confirmed and we've attached your property's aerial report to the file. Reply here anytime if gate codes or timing change.`;
+  onDraftAiReply: (
+    threadId: string,
+    channel: 'SMS' | 'Email',
+  ) => Promise<{
+    draft: string;
+    rationale: string;
+    suggestedSlot: string;
+    engine: string;
+  }>;
 }
 
 export function UniboxPage({
   threads,
   onSendMessage,
   onMarkThreadRead,
+  onDraftAiReply,
 }: UniboxPageProps) {
   const [selectedId, setSelectedId] = useState<string>(threads[0]?.id ?? '');
   const [channelFilter, setChannelFilter] = useState<'All' | MessageChannel>('All');
-  const [replyChannel, setReplyChannel] = useState<MessageChannel>('SMS');
+  const [replyChannel, setReplyChannel] = useState<'SMS' | 'Email'>('SMS');
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [draftingAi, setDraftingAi] = useState(false);
+  const [aiRationale, setAiRationale] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   const visibleThreads = useMemo(() => {
     return threads.filter((t) => channelFilter === 'All' || t.channel === channelFilter);
@@ -41,8 +43,25 @@ export function UniboxPage({
 
   async function handleSelect(thread: UniboxThread) {
     setSelectedId(thread.id);
+    setAiError(null);
+    setAiRationale(null);
     if (thread.unread) {
       await onMarkThreadRead(thread.id);
+    }
+  }
+
+  async function handleInsertAiDraft() {
+    if (!activeThread || draftingAi) return;
+    setDraftingAi(true);
+    setAiError(null);
+    try {
+      const res = await onDraftAiReply(activeThread.id, replyChannel);
+      setDraft(res.draft);
+      setAiRationale(res.rationale || null);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Unable to generate AI draft.');
+    } finally {
+      setDraftingAi(false);
     }
   }
 
@@ -50,9 +69,11 @@ export function UniboxPage({
     e.preventDefault();
     if (!activeThread || !draft.trim() || sending) return;
     setSending(true);
+    setAiError(null);
     try {
       await onSendMessage(activeThread.id, draft.trim(), replyChannel);
       setDraft('');
+      setAiRationale(null);
     } finally {
       setSending(false);
     }
@@ -135,11 +156,16 @@ export function UniboxPage({
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setDraft(buildAiSuggestedReply(activeThread))}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-3 py-1.5 text-xs font-semibold text-[#111318] shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] transition-all hover:bg-[#EFF4FF] hover:border-[#BFDBFE] cursor-pointer"
+                  onClick={handleInsertAiDraft}
+                  disabled={draftingAi}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-3 py-1.5 text-xs font-semibold text-[#111318] shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] transition-all hover:bg-[#EFF4FF] hover:border-[#BFDBFE] cursor-pointer disabled:opacity-60"
                 >
-                  <Wand2 className="h-3.5 w-3.5 text-[#3B82F6]" />
-                  Insert AI Draft
+                  {draftingAi ? (
+                    <Loader2 className="h-3.5 w-3.5 text-[#3B82F6] animate-spin" />
+                  ) : (
+                    <Wand2 className="h-3.5 w-3.5 text-[#3B82F6]" />
+                  )}
+                  {draftingAi ? 'Drafting...' : 'Insert AI Draft'}
                 </button>
                 <span className="font-mono text-sm font-bold text-[#111318] tabular-nums">
                   {formatCurrency(activeThread.jobValue)}
@@ -196,6 +222,23 @@ export function UniboxPage({
               })}
             </div>
 
+            {(aiError || aiRationale) && (
+              <div className="px-4 pt-2 border-t border-[#F1F3F7] bg-[#FAFBFD]">
+                {aiError && (
+                  <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B] flex items-center gap-2">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{aiError}</span>
+                  </div>
+                )}
+                {aiRationale && !aiError && (
+                  <p className="text-[11px] text-[#475569] px-1">
+                    <strong className="font-semibold text-[#1E3A8A]">Draft Strategy:</strong>{' '}
+                    {aiRationale}
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Reply Composer */}
             <form
               onSubmit={handleSend}
@@ -204,7 +247,7 @@ export function UniboxPage({
               <select
                 aria-label="Reply channel"
                 value={replyChannel}
-                onChange={(e) => setReplyChannel(e.target.value as MessageChannel)}
+                onChange={(e) => setReplyChannel(e.target.value as 'SMS' | 'Email')}
                 className="h-10 rounded-xl border border-[#E2E8F0] bg-white px-3 text-xs font-semibold text-[#111318]"
               >
                 <option value="SMS">SMS</option>

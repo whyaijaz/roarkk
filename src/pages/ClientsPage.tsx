@@ -1,6 +1,21 @@
-import React, { useMemo, useState } from 'react';
-import { Home, Plus, Search, ShieldCheck } from 'lucide-react';
-import type { ClientRecord } from '../types/roark';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Download,
+  FileText,
+  Home,
+  Loader2,
+  Plus,
+  Search,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { roarkApi } from '../lib/api';
+import type {
+  ClientRecord,
+  RoofDocumentCategory,
+  RoofDocumentRecord,
+} from '../types/roark';
 import { formatCurrency } from '../utils/metrics';
 import {
   Button,
@@ -16,10 +31,38 @@ interface ClientsPageProps {
   onCreateClient: (payload: Omit<ClientRecord, 'id'>) => Promise<void>;
 }
 
+const DOCUMENT_CATEGORIES: RoofDocumentCategory[] = [
+  'Inspection Photo',
+  'Aerial Report',
+  'Insurance Scope',
+  'Estimate PDF',
+];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error('Failed to read selected file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export function ClientsPage({ clients, onCreateClient }: ClientsPageProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | ClientRecord['claimStatus']>('All');
   const [selectedClient, setSelectedClient] = useState<ClientRecord | null>(null);
+  const [clientDocs, setClientDocs] = useState<RoofDocumentRecord[]>([]);
+  const [docsLoading, setDocsLoading] = useState(false);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [docCategory, setDocCategory] = useState<RoofDocumentCategory>('Inspection Photo');
+  const [docError, setDocError] = useState<string | null>(null);
+
   const [addOpen, setAddOpen] = useState(false);
   const [form, setForm] = useState({
     name: '',
@@ -33,6 +76,33 @@ export function ClientsPage({ clients, onCreateClient }: ClientsPageProps) {
     lifetimeValue: '28500',
     carrier: 'State Farm',
   });
+
+  useEffect(() => {
+    if (!selectedClient) {
+      setClientDocs([]);
+      setDocError(null);
+      return;
+    }
+    let active = true;
+    setDocsLoading(true);
+    setDocError(null);
+    roarkApi
+      .listDocuments({ clientId: selectedClient.id })
+      .then((res) => {
+        if (!active) return;
+        setClientDocs(res.documents);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setDocError(err instanceof Error ? err.message : 'Unable to load property documents.');
+      })
+      .finally(() => {
+        if (active) setDocsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedClient]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -81,6 +151,55 @@ export function ClientsPage({ clients, onCreateClient }: ClientsPageProps) {
       carrier: 'State Farm',
     });
     setAddOpen(false);
+  }
+
+  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedClient) return;
+
+    if (file.size > 10 * 1024 * 1024) {
+      setDocError('File exceeds the 10 MB maximum upload size.');
+      return;
+    }
+
+    setUploadingDoc(true);
+    setDocError(null);
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      const mimeType = file.type || (file.name.endsWith('.txt') ? 'text/plain' : 'application/octet-stream');
+      const { document } = await roarkApi.uploadDocument({
+        fileName: file.name,
+        mimeType,
+        base64Data: dataUrl,
+        category: docCategory,
+        clientId: selectedClient.id,
+      });
+      setClientDocs((prev) => [document, ...prev]);
+    } catch (err) {
+      setDocError(err instanceof Error ? err.message : 'Document upload failed.');
+    } finally {
+      setUploadingDoc(false);
+    }
+  }
+
+  async function handleDownloadDoc(doc: RoofDocumentRecord) {
+    setDocError(null);
+    try {
+      await roarkApi.downloadDocument(doc.id, doc.fileName);
+    } catch (err) {
+      setDocError(err instanceof Error ? err.message : 'Unable to download document.');
+    }
+  }
+
+  async function handleDeleteDoc(docId: string) {
+    setDocError(null);
+    try {
+      await roarkApi.deleteDocument(docId);
+      setClientDocs((prev) => prev.filter((d) => d.id !== docId));
+    } catch (err) {
+      setDocError(err instanceof Error ? err.message : 'Unable to remove document.');
+    }
   }
 
   return (
@@ -234,6 +353,7 @@ export function ClientsPage({ clients, onCreateClient }: ClientsPageProps) {
                     </p>
                   </div>
                 </div>
+
                 <div className="flex items-center justify-between text-xs text-[#475569] px-1">
                   <span className="inline-flex items-center gap-1.5">
                     <Home className="h-3.5 w-3.5" /> {selectedClient.phone}
@@ -241,6 +361,97 @@ export function ClientsPage({ clients, onCreateClient }: ClientsPageProps) {
                   <span className="inline-flex items-center gap-1.5">
                     <ShieldCheck className="h-3.5 w-3.5 text-[#16A34A]" /> {selectedClient.claimStatus}
                   </span>
+                </div>
+
+                {/* Documents & Inspection Photos */}
+                <div className="border-t border-[#EEF1F6] pt-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#111318]">
+                      Documents &amp; Inspection Photos
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label="Document category"
+                        value={docCategory}
+                        onChange={(e) => setDocCategory(e.target.value as RoofDocumentCategory)}
+                        className="h-8 rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium text-[#111318]"
+                      >
+                        {DOCUMENT_CATEGORIES.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                      <label className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-3 text-xs font-semibold text-[#111318] hover:bg-[#F1F5F9] cursor-pointer transition-colors">
+                        {uploadingDoc ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#3B82F6]" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5 text-[#3B82F6]" />
+                        )}
+                        <span>{uploadingDoc ? 'Uploading...' : 'Upload File'}</span>
+                        <input
+                          type="file"
+                          accept=".jpg,.jpeg,.png,.webp,.pdf,.txt"
+                          disabled={uploadingDoc}
+                          onChange={handleFileUpload}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {docError && (
+                    <p className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
+                      {docError}
+                    </p>
+                  )}
+
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto roark-scroll">
+                    {docsLoading ? (
+                      <p className="py-3 text-xs text-[#64748B]">Loading property files...</p>
+                    ) : clientDocs.length === 0 ? (
+                      <p className="py-3 text-xs text-[#94A3B8]">
+                        No inspection photos or scope PDFs uploaded yet.
+                      </p>
+                    ) : (
+                      clientDocs.map((doc) => (
+                        <div
+                          key={doc.id}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-[#ECEFF5] bg-[#FAFBFD] px-3 py-2"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <FileText className="h-4 w-4 text-[#475569] shrink-0" />
+                            <div className="min-w-0">
+                              <p className="text-xs font-medium text-[#111318] truncate">
+                                {doc.fileName}
+                              </p>
+                              <p className="text-[11px] text-[#64748B]">
+                                {doc.category} · {formatBytes(doc.sizeBytes)}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={`Download ${doc.fileName}`}
+                              onClick={() => handleDownloadDoc(doc)}
+                              className="p-1.5 rounded-lg text-[#475569] hover:text-[#111318] hover:bg-white cursor-pointer"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Delete ${doc.fileName}`}
+                              onClick={() => handleDeleteDoc(doc.id)}
+                              className="p-1.5 rounded-lg text-[#64748B] hover:text-[#DC2626] hover:bg-white cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               </div>
             </>

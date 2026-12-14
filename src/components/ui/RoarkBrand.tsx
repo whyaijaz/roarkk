@@ -1,7 +1,14 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { cn } from '../../utils/cn';
 
 export function RoarkMark({ className }: { className?: string }) {
+  const uid = useId().replace(/:/g, '');
+  const ulId = `${uid}-facet-ul`;
+  const urId = `${uid}-facet-ur`;
+  const llId = `${uid}-facet-ll`;
+  const lrId = `${uid}-facet-lr`;
+  const goldId = `${uid}-gold-kintsugi`;
+
   return (
     <div
       className={cn(
@@ -18,23 +25,23 @@ export function RoarkMark({ className }: { className?: string }) {
         aria-hidden="true"
       >
         <defs>
-          <linearGradient id="roark-facet-ul" x1="18" y1="18" x2="54" y2="58" gradientUnits="userSpaceOnUse">
+          <linearGradient id={ulId} x1="18" y1="18" x2="54" y2="58" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#141518" />
             <stop offset="100%" stopColor="#090A0C" />
           </linearGradient>
-          <linearGradient id="roark-facet-ur" x1="50" y1="16" x2="86" y2="52" gradientUnits="userSpaceOnUse">
+          <linearGradient id={urId} x1="50" y1="16" x2="86" y2="52" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#3B3D42" />
             <stop offset="100%" stopColor="#26282C" />
           </linearGradient>
-          <linearGradient id="roark-facet-ll" x1="14" y1="53" x2="52" y2="86" gradientUnits="userSpaceOnUse">
+          <linearGradient id={llId} x1="14" y1="53" x2="52" y2="86" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#232529" />
             <stop offset="100%" stopColor="#18191C" />
           </linearGradient>
-          <linearGradient id="roark-facet-lr" x1="56" y1="40" x2="84" y2="79" gradientUnits="userSpaceOnUse">
+          <linearGradient id={lrId} x1="56" y1="40" x2="84" y2="79" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#34363B" />
             <stop offset="100%" stopColor="#2B2D31" />
           </linearGradient>
-          <linearGradient id="roark-gold-kintsugi" x1="20" y1="22" x2="80" y2="78" gradientUnits="userSpaceOnUse">
+          <linearGradient id={goldId} x1="20" y1="22" x2="80" y2="78" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#F5D372" />
             <stop offset="38%" stopColor="#FBE594" />
             <stop offset="70%" stopColor="#D79E36" />
@@ -45,28 +52,28 @@ export function RoarkMark({ className }: { className?: string }) {
         {/* Upper-left obsidian facet */}
         <path
           d="M49 14 L12 53 L28 54 L36 57 L53 58 L51 47 L53 38 L50 26 Z"
-          fill="url(#roark-facet-ul)"
+          fill={`url(#${ulId})`}
         />
         {/* Upper-right charcoal facet */}
         <path
           d="M49 14 L86 35 L55 58 L53 47 L55 38 L52 26 Z"
-          fill="url(#roark-facet-ur)"
+          fill={`url(#${urId})`}
         />
         {/* Lower-left faceted wing */}
         <path
           d="M12 53 L28 55 L36 58 L53 59 L42 87 Z"
-          fill="url(#roark-facet-ll)"
+          fill={`url(#${llId})`}
         />
         {/* Lower-right folded wing */}
         <path
           d="M86 35 L75 80 L55 62 L55 59 Z"
-          fill="url(#roark-facet-lr)"
+          fill={`url(#${lrId})`}
         />
 
         {/* Kintsugi brushed gold seams */}
         <path
           d="M49 14 L52 26 L55 38 L53 47 L55.5 57.5 L86 35 L57 60 L42 87 L52.5 60.5 L35.5 59 L27.5 56 L12 53 L28 54 L36 56.5 L52 57.5 L50 47 L52.5 38 L49.5 26 Z"
-          fill="url(#roark-gold-kintsugi)"
+          fill={`url(#${goldId})`}
         />
       </svg>
     </div>

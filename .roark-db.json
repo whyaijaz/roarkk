@@ -1,14 +1,14 @@
 {
   "storageMode": "local-postgres-sync",
   "profile": {
-    "name": "Zoia Mercer",
-    "email": "zoia@apexcrest-roofing.com",
-    "companyName": "Apex Crest Roofing & Restoration",
+    "name": "Marcus Halvorsen",
+    "email": "marcus@lonestarroof.com",
+    "companyName": "Lone Star Storm Restoration",
     "phone": "(469) 555-0184",
-    "roleTitle": "VP of Revenue Operations",
+    "roleTitle": "VP of Operations",
     "avatarId": "zoia",
     "timezone": "America/Chicago (CST)",
-    "passwordLastChanged": "Nov 18, 2026"
+    "passwordLastChanged": "Dec 13, 2026"
   },
   "billing": {
     "planName": "Enterprise Recovery",
@@ -1421,5 +1421,75 @@
       "leadsHandled": 26,
       "inspectionsBooked": 17
     }
-  ]
+  ],
+  "authUsers": [
+    {
+      "id": "usr-4e1fa027-df7e-4a52-a289-346118a83f75",
+      "name": "Marcus Halvorsen",
+      "email": "marcus@lonestarroof.com",
+      "companyName": "Lone Star Storm Restoration",
+      "roleTitle": "VP of Operations",
+      "avatarId": "zoia",
+      "passwordHash": "268b2d9f610ba6f26cd056871aa294a9:6f6b126c3eceab3ade820ffbca9e383f78c3051c6f2cdf00da0c12080f7813e52de1f36b8fa33371c53294979ed6194238a4dd47b71c23937851b0ac57f6fc92",
+      "createdAt": "2026-12-13T08:22:57.365Z"
+    }
+  ],
+  "backendJobs": [
+    {
+      "id": "job-82ec82c7-db7e-4184-81d8-a1135a091d7d",
+      "jobType": "ai_followup_sweep",
+      "payload": {
+        "lead_id": "lead-3",
+        "stage": "New",
+        "source": "cron_rollup"
+      },
+      "status": "completed",
+      "attempts": 1,
+      "scheduledFor": "2026-12-13T08:52:01.498Z",
+      "createdAt": "2026-12-13T08:52:01.498Z",
+      "completedAt": "2026-12-13T08:52:01.502Z"
+    },
+    {
+      "id": "job-85d95b06-ce68-47e1-b685-4f3e79407b50",
+      "jobType": "ai_followup_sweep",
+      "payload": {
+        "lead_id": "lead-2",
+        "stage": "New",
+        "source": "cron_rollup"
+      },
+      "status": "completed",
+      "attempts": 1,
+      "scheduledFor": "2026-12-13T08:52:01.497Z",
+      "createdAt": "2026-12-13T08:52:01.497Z",
+      "completedAt": "2026-12-13T08:52:01.502Z"
+    },
+    {
+      "id": "job-7df4d90a-d10c-41a6-a8f2-3a3959b4aff6",
+      "jobType": "ai_followup_sweep",
+      "payload": {
+        "lead_id": "lead-1",
+        "stage": "New",
+        "source": "cron_rollup"
+      },
+      "status": "completed",
+      "attempts": 1,
+      "scheduledFor": "2026-12-13T08:52:01.495Z",
+      "createdAt": "2026-12-13T08:52:01.495Z",
+      "completedAt": "2026-12-13T08:52:01.502Z"
+    },
+    {
+      "id": "job-7fcfb92e-deed-43bf-b754-80325ff299cd",
+      "jobType": "ai_lead_outreach",
+      "payload": {
+        "lead_id": "smoke-test"
+      },
+      "status": "completed",
+      "attempts": 1,
+      "scheduledFor": "2026-12-13T08:52:01.478Z",
+      "createdAt": "2026-12-13T08:52:01.478Z",
+      "completedAt": "2026-12-13T08:52:01.488Z"
+    }
+  ],
+  "lastCronRunAt": "2026-12-13T08:52:01.503Z",
+  "documents": []
 }

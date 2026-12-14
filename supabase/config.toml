@@ -1,0 +1,48 @@
+# Roark Supabase Project Configuration
+# Edge Function Secrets (configure via: supabase secrets set ...)
+#   GEMINI_API_KEY=...
+#   ROARK_EDGE_SECRET=...
+#   TWILIO_ACCOUNT_SID=...
+#   TWILIO_AUTH_TOKEN=...
+#   TWILIO_FROM_NUMBER=...
+#   ACCULYNX_API_KEY=...
+#   JOBNIMBUS_API_KEY=...
+#   EAGLEVIEW_API_KEY=...
+
+project_id = "roark-ai-ops"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["http://localhost:3000/auth/callback"]
+enable_signup = true
+
+[auth.external.google]
+enabled = true
+skip_nonce_check = false
+
+[storage]
+enabled = true
+file_size_limit = "25MiB"
+
+[realtime]
+enabled = true
+
+[functions.roark-ai-engine]
+verify_jwt = false
+
+[functions.roark-lead-dispatcher]
+verify_jwt = false
+
+[functions.roark-queue-worker]
+verify_jwt = false
+
+[functions.roark-cron-rollup]
+verify_jwt = false

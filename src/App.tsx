@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { AppShell, type NavPage } from './components/layout/AppShell';
-import { roarkApi } from './lib/api';
-import { INITIAL_ROARK_DATA } from './data/seed';
+import { getAuthToken, roarkApi, setAuthToken, setUnauthorizedHandler } from './lib/api';
+import { subscribeWorkspaceRealtime } from './lib/realtime';
 import type { RoarkDatabaseState } from './types/roark';
+import { resolveAuthModeFromLocation, type AuthMode } from './utils/auth';
+import { AuthPage } from './pages/AuthPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { ClientsPage } from './pages/ClientsPage';
 import { PipelinePage } from './pages/PipelinePage';
@@ -38,34 +40,160 @@ function LoadingSkeleton() {
 export default function App() {
   const [activePage, setActivePage] = useState<NavPage>('Overview');
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('profile');
+  const [authChecked, setAuthChecked] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [hasAccounts, setHasAccounts] = useState(true);
+  const [authMode, setAuthMode] = useState<AuthMode>(() =>
+    resolveAuthModeFromLocation(window.location.pathname, window.location.search),
+  );
   const [data, setData] = useState<RoarkDatabaseState | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isTriggeringAi, setIsTriggeringAi] = useState(false);
 
   useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setIsAuthenticated(false);
+      setData(null);
+      setAuthMode('login');
+      window.history.replaceState(null, '', '/login');
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  useEffect(() => {
     let mounted = true;
     roarkApi
-      .getBootstrap()
-      .then((res) => {
-        if (mounted) {
-          setData(res);
-          setErrorMsg(null);
+      .getAuthStatus()
+      .then(async (status) => {
+        if (!mounted) return;
+        setHasAccounts(status.hasAccounts);
+        if (status.authenticated) {
+          try {
+            const oauthRes = await roarkApi.completeGoogleSession();
+            if (!mounted) return;
+            setAuthToken(oauthRes.token);
+            setData(oauthRes.state);
+            setIsAuthenticated(true);
+            setErrorMsg(null);
+            setAuthChecked(true);
+            return;
+          } catch {
+            const state = await roarkApi.getBootstrap().catch(() => null);
+            if (!mounted) return;
+            if (state) {
+              setData(state);
+              setIsAuthenticated(true);
+              setErrorMsg(null);
+              setAuthChecked(true);
+              return;
+            }
+          }
         }
+        setIsAuthenticated(false);
+        setAuthChecked(true);
       })
       .catch((err) => {
-        if (mounted) {
-          console.error('Bootstrap failed:', err);
-          setData(INITIAL_ROARK_DATA);
-          setErrorMsg('Connected with local cache while server refreshes.');
-        }
+        if (!mounted) return;
+        console.error('Auth status check failed:', err);
+        setIsAuthenticated(false);
+        setAuthChecked(true);
       });
     return () => {
       mounted = false;
     };
   }, []);
 
-  if (!data) {
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    return subscribeWorkspaceRealtime({
+      getAuthToken,
+      onSyncNeeded: () => {
+        roarkApi
+          .getBootstrap()
+          .then((fresh) => {
+            setData(fresh);
+          })
+          .catch(() => {
+            // Silent background sync retry on next realtime event
+          });
+      },
+    });
+  }, [isAuthenticated]);
+
+  function handleAuthModeChange(nextMode: AuthMode) {
+    setAuthMode(nextMode);
+    const targetPath = nextMode === 'signup' ? '/signup' : '/login';
+    window.history.replaceState(null, '', targetPath);
+  }
+
+  async function handleLogin(payload: { email: string; password: string }) {
+    const res = await roarkApi.login(payload);
+    setAuthToken(res.token);
+    setData(res.state);
+    setHasAccounts(true);
+    setIsAuthenticated(true);
+    setErrorMsg(null);
+    setActivePage('Overview');
+    window.history.replaceState(null, '', '/');
+  }
+
+  async function handleSignup(payload: {
+    name: string;
+    companyName: string;
+    email: string;
+    password: string;
+    roleTitle?: string;
+  }) {
+    const res = await roarkApi.signup(payload);
+    setAuthToken(res.token);
+    setData(res.state);
+    setHasAccounts(true);
+    setIsAuthenticated(true);
+    setErrorMsg(null);
+    setActivePage('Overview');
+    window.history.replaceState(null, '', '/');
+  }
+
+  async function handleGoogleComplete() {
+    const res = await roarkApi.completeGoogleSession();
+    setAuthToken(res.token);
+    setData(res.state);
+    setHasAccounts(true);
+    setIsAuthenticated(true);
+    setErrorMsg(null);
+    setActivePage('Overview');
+    window.history.replaceState(null, '', '/');
+  }
+
+  async function handleSignOut() {
+    try {
+      await roarkApi.logout();
+    } catch {
+      // Ignore network errors on sign out
+    }
+    setAuthToken(null);
+    setIsAuthenticated(false);
+    setData(null);
+    setActivePage('Overview');
+    setAuthMode('login');
+    window.history.replaceState(null, '', '/login');
+  }
+
+  if (!authChecked) {
     return <LoadingSkeleton />;
+  }
+
+  if (!isAuthenticated || !data) {
+    return (
+      <AuthPage
+        mode={authMode}
+        hasAccounts={hasAccounts}
+        onModeChange={handleAuthModeChange}
+        onLogin={handleLogin}
+        onSignup={handleSignup}
+        onGoogleComplete={handleGoogleComplete}
+      />
+    );
   }
 
   const unreadThreadCount = data.threads.filter((t) => t.unread).length;
@@ -83,6 +211,7 @@ export default function App() {
       leads={data.leads}
       unreadThreadCount={unreadThreadCount}
       onSelectLeadFromSearch={() => setActivePage('Pipeline')}
+      onSignOut={handleSignOut}
     >
       {errorMsg && (
         <div className="mb-4 rounded-2xl border border-[#FDE68A] bg-[#FAF4E1] px-4 py-2.5 text-xs font-medium text-[#92400E]">
@@ -197,6 +326,7 @@ export default function App() {
             const updated = await roarkApi.markThreadRead(threadId);
             setData(updated);
           }}
+          onDraftAiReply={(threadId, channel) => roarkApi.draftAiReply(threadId, channel)}
         />
       )}
 
@@ -237,6 +367,10 @@ export default function App() {
           initialSection={settingsSection}
           onUpdateProfile={async (updates) => {
             const updated = await roarkApi.updateProfile(updates);
+            setData(updated);
+          }}
+          onChangePassword={async (currentPassword, newPassword) => {
+            const updated = await roarkApi.changePassword({ currentPassword, newPassword });
             setData(updated);
           }}
           onToggleIntegration={async (id, connected) => {

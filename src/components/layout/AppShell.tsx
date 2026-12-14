@@ -67,6 +67,7 @@ interface AppShellProps {
   unreadThreadCount: number;
   children: React.ReactNode;
   onSelectLeadFromSearch?: (lead: Lead) => void;
+  onSignOut?: () => void;
 }
 
 export function AppShell({
@@ -79,6 +80,7 @@ export function AppShell({
   unreadThreadCount,
   children,
   onSelectLeadFromSearch,
+  onSignOut,
 }: AppShellProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -291,11 +293,13 @@ export function AppShell({
                 <button
                   type="button"
                   onClick={() =>
-                    onNavigateSettingsSection
-                      ? onNavigateSettingsSection('billing')
-                      : onNavigate('Settings')
+                    onSignOut
+                      ? onSignOut()
+                      : onNavigateSettingsSection
+                        ? onNavigateSettingsSection('billing')
+                        : onNavigate('Settings')
                   }
-                  aria-label="Workspace preferences"
+                  aria-label="Sign out"
                   className="group flex h-11 w-11 items-center justify-center rounded-[15px] text-[#828896] hover:text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 roark-nav-btn"
                 >
                   <LogOut
@@ -304,7 +308,7 @@ export function AppShell({
                   />
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="right">Account &amp; Billing</TooltipContent>
+              <TooltipContent side="right">Sign out</TooltipContent>
             </Tooltip>
           </div>
         </aside>
@@ -456,6 +460,16 @@ export function AppShell({
                   >
                     CRM Integrations
                   </DropdownMenuItem>
+                  {onSignOut && (
+                    <div className="mt-1 pt-1 border-t border-[#F1F3F7]">
+                      <DropdownMenuItem
+                        onSelect={onSignOut}
+                        className="text-[#DC2626] hover:bg-[#FEF2F2] focus:bg-[#FEF2F2]"
+                      >
+                        Sign out
+                      </DropdownMenuItem>
+                    </div>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>

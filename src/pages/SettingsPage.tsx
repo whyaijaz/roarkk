@@ -19,6 +19,7 @@ import type {
   UserProfile,
 } from '../types/roark';
 import { formatCurrency } from '../utils/metrics';
+import { evaluatePasswordStrength } from '../utils/auth';
 import { ProfileAvatar } from '../components/ui/RoarkBrand';
 import {
   Button,
@@ -40,6 +41,7 @@ interface SettingsPageProps {
   storageMode: 'supabase' | 'local-postgres-sync';
   initialSection?: SettingsSection;
   onUpdateProfile: (updates: Partial<UserProfile>) => Promise<void>;
+  onChangePassword?: (currentPassword: string, newPassword: string) => Promise<void>;
   onToggleIntegration: (integrationId: string, connected: boolean) => Promise<void>;
   onUpsertTeamMember: (member: Omit<TeamMember, 'id'> & { id?: string }) => Promise<void>;
   onRemoveTeamMember: (memberId: string) => Promise<void>;
@@ -101,6 +103,7 @@ export function SettingsPage({
   storageMode,
   initialSection = 'profile',
   onUpdateProfile,
+  onChangePassword,
   onToggleIntegration,
   onUpsertTeamMember,
   onRemoveTeamMember,
@@ -114,6 +117,10 @@ export function SettingsPage({
 
   const [profileForm, setProfileForm] = useState<UserProfile>(profile);
   const [profileSaved, setProfileSaved] = useState(false);
+
+  useEffect(() => {
+    setProfileForm(profile);
+  }, [profile]);
 
   const [passwords, setPasswords] = useState({ current: '', next: '', confirm: '' });
   const [passwordStatus, setPasswordStatus] = useState<string | null>(null);
@@ -144,18 +151,32 @@ export function SettingsPage({
 
   async function handleChangePassword(e: React.FormEvent) {
     e.preventDefault();
-    if (passwords.next.length < 8) {
-      setPasswordStatus('New password must be at least 8 characters.');
+    if (!passwords.current) {
+      setPasswordStatus('Enter your current password.');
+      return;
+    }
+    if (!evaluatePasswordStrength(passwords.next).isAcceptable) {
+      setPasswordStatus(
+        'New password must be at least 8 characters with uppercase, lowercase, and a number.',
+      );
       return;
     }
     if (passwords.next !== passwords.confirm) {
       setPasswordStatus('Passwords do not match.');
       return;
     }
-    await onUpdateProfile({ passwordLastChanged: 'Dec 12, 2026' });
-    setPasswords({ current: '', next: '', confirm: '' });
-    setPasswordStatus('Password updated successfully.');
-    setTimeout(() => setPasswordStatus(null), 2600);
+    try {
+      if (onChangePassword) {
+        await onChangePassword(passwords.current, passwords.next);
+      } else {
+        await onUpdateProfile({ passwordLastChanged: 'Dec 12, 2026' });
+      }
+      setPasswords({ current: '', next: '', confirm: '' });
+      setPasswordStatus('Password updated successfully.');
+      setTimeout(() => setPasswordStatus(null), 2600);
+    } catch (err) {
+      setPasswordStatus(err instanceof Error ? err.message : 'Unable to update password.');
+    }
   }
 
   function openAddMember() {

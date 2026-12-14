@@ -188,6 +188,27 @@ export interface BillingState {
   cardBrand: string;
 }
 
+export type RoofDocumentCategory =
+  | 'Inspection Photo'
+  | 'Aerial Report'
+  | 'Insurance Scope'
+  | 'Estimate PDF';
+
+export interface RoofDocumentRecord {
+  id: string;
+  clientId?: string;
+  bookingId?: string;
+  leadId?: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  category: RoofDocumentCategory;
+  storageBucket: string;
+  storagePath: string;
+  uploadedBy: string;
+  createdAt: string;
+}
+
 export interface RoarkDatabaseState {
   leads: Lead[];
   clients: ClientRecord[];

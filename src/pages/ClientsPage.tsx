@@ -4,6 +4,7 @@ import {
   FileText,
   Home,
   Loader2,
+  Pencil,
   Plus,
   Search,
   ShieldCheck,
@@ -29,6 +30,8 @@ import {
 interface ClientsPageProps {
   clients: ClientRecord[];
   onCreateClient: (payload: Omit<ClientRecord, 'id'>) => Promise<void>;
+  onUpdateClient?: (clientId: string, updates: Partial<Omit<ClientRecord, 'id'>>) => Promise<void>;
+  onDeleteClient?: (clientId: string) => Promise<void>;
 }
 
 const DOCUMENT_CATEGORIES: RoofDocumentCategory[] = [
@@ -53,10 +56,39 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-export function ClientsPage({ clients, onCreateClient }: ClientsPageProps) {
+export function ClientsPage({
+  clients,
+  onCreateClient,
+  onUpdateClient,
+  onDeleteClient,
+}: ClientsPageProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | ClientRecord['claimStatus']>('All');
-  const [selectedClient, setSelectedClient] = useState<ClientRecord | null>(null);
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+  const selectedClient = useMemo(
+    () => clients.find((c) => c.id === selectedClientId) ?? null,
+    [clients, selectedClientId],
+  );
+  const [editingClient, setEditingClient] = useState(false);
+  const [confirmDeleteClient, setConfirmDeleteClient] = useState(false);
+  const [savingClient, setSavingClient] = useState(false);
+  const [editClientForm, setEditClientForm] = useState<{
+    name: string;
+    roofType: string;
+    claimStatus: ClientRecord['claimStatus'];
+    carrier: string;
+    lifetimeValue: string;
+    phone: string;
+    email: string;
+  }>({
+    name: '',
+    roofType: '',
+    claimStatus: 'Inspection Scheduled',
+    carrier: '',
+    lifetimeValue: '',
+    phone: '',
+    email: '',
+  });
   const [clientDocs, setClientDocs] = useState<RoofDocumentRecord[]>([]);
   const [docsLoading, setDocsLoading] = useState(false);
   const [uploadingDoc, setUploadingDoc] = useState(false);
@@ -76,6 +108,20 @@ export function ClientsPage({ clients, onCreateClient }: ClientsPageProps) {
     lifetimeValue: '28500',
     carrier: 'State Farm',
   });
+
+  useEffect(() => {
+    if (selectedClient) {
+      setEditClientForm({
+        name: selectedClient.name,
+        roofType: selectedClient.roofType,
+        claimStatus: selectedClient.claimStatus,
+        carrier: selectedClient.carrier,
+        lifetimeValue: String(selectedClient.lifetimeValue),
+        phone: selectedClient.phone,
+        email: selectedClient.email,
+      });
+    }
+  }, [selectedClient]);
 
   useEffect(() => {
     if (!selectedClient) {
@@ -270,7 +316,11 @@ export function ClientsPage({ clients, onCreateClient }: ClientsPageProps) {
               {filtered.map((client) => (
                 <tr
                   key={client.id}
-                  onClick={() => setSelectedClient(client)}
+                  onClick={() => {
+                    setSelectedClientId(client.id);
+                    setEditingClient(false);
+                    setConfirmDeleteClient(false);
+                  }}
                   className="transition-colors hover:bg-[#F8FAFD] cursor-pointer"
                 >
                   <td className="py-3.5 pl-6 pr-4">
@@ -320,7 +370,16 @@ export function ClientsPage({ clients, onCreateClient }: ClientsPageProps) {
       </div>
 
       {/* Client Detail Modal */}
-      <Dialog open={!!selectedClient} onOpenChange={(o) => !o && setSelectedClient(null)}>
+      <Dialog
+        open={!!selectedClient}
+        onOpenChange={(o) => {
+          if (!o) {
+            setSelectedClientId(null);
+            setEditingClient(false);
+            setConfirmDeleteClient(false);
+          }
+        }}
+      >
         <DialogContent>
           {selectedClient && (
             <>
@@ -354,13 +413,170 @@ export function ClientsPage({ clients, onCreateClient }: ClientsPageProps) {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between text-xs text-[#475569] px-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#475569] px-1">
                   <span className="inline-flex items-center gap-1.5">
                     <Home className="h-3.5 w-3.5" /> {selectedClient.phone}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <ShieldCheck className="h-3.5 w-3.5 text-[#16A34A]" /> {selectedClient.claimStatus}
                   </span>
+                </div>
+
+                {editingClient && onUpdateClient && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setSavingClient(true);
+                      try {
+                        await onUpdateClient(selectedClient.id, {
+                          name: editClientForm.name.trim(),
+                          roofType: editClientForm.roofType.trim(),
+                          claimStatus: editClientForm.claimStatus,
+                          carrier: editClientForm.carrier.trim(),
+                          lifetimeValue:
+                            Number(editClientForm.lifetimeValue) || selectedClient.lifetimeValue,
+                          phone: editClientForm.phone.trim(),
+                          email: editClientForm.email.trim(),
+                        });
+                        setEditingClient(false);
+                      } finally {
+                        setSavingClient(false);
+                      }
+                    }}
+                    className="rounded-2xl border border-[#EAECEF] bg-[#FAFBFD] p-3.5 space-y-2.5"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Client Name</span>
+                        <input
+                          required
+                          value={editClientForm.name}
+                          onChange={(e) =>
+                            setEditClientForm({ ...editClientForm, name: e.target.value })
+                          }
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Claim Stage</span>
+                        <select
+                          value={editClientForm.claimStatus}
+                          onChange={(e) =>
+                            setEditClientForm({
+                              ...editClientForm,
+                              claimStatus: e.target.value as ClientRecord['claimStatus'],
+                            })
+                          }
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                        >
+                          <option value="Inspection Scheduled">Inspection Scheduled</option>
+                          <option value="Approved">Approved</option>
+                          <option value="Supplementing">Supplementing</option>
+                          <option value="Completed">Completed</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Carrier</span>
+                        <input
+                          value={editClientForm.carrier}
+                          onChange={(e) =>
+                            setEditClientForm({ ...editClientForm, carrier: e.target.value })
+                          }
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Contract Value ($)</span>
+                        <input
+                          type="number"
+                          value={editClientForm.lifetimeValue}
+                          onChange={(e) =>
+                            setEditClientForm({ ...editClientForm, lifetimeValue: e.target.value })
+                          }
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 font-mono text-xs text-[#111318]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Phone</span>
+                        <input
+                          value={editClientForm.phone}
+                          onChange={(e) =>
+                            setEditClientForm({ ...editClientForm, phone: e.target.value })
+                          }
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                        />
+                      </label>
+                    </div>
+                    <div className="flex justify-end gap-2 pt-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setEditingClient(false)}
+                        disabled={savingClient}
+                      >
+                        Cancel
+                      </Button>
+                      <Button size="sm" type="submit" disabled={savingClient}>
+                        Save Client
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {onUpdateClient && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setEditingClient((v) => !v)}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      {editingClient ? 'Close Edit' : 'Edit Client'}
+                    </Button>
+                  )}
+                  {onDeleteClient && (
+                    confirmDeleteClient ? (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setConfirmDeleteClient(false)}
+                          disabled={savingClient}
+                        >
+                          Keep
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={savingClient}
+                          onClick={async () => {
+                            setSavingClient(true);
+                            try {
+                              await onDeleteClient(selectedClient.id);
+                              setSelectedClientId(null);
+                              setConfirmDeleteClient(false);
+                            } finally {
+                              setSavingClient(false);
+                            }
+                          }}
+                        >
+                          Confirm Delete
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setConfirmDeleteClient(true)}
+                        className="text-[#DC2626] hover:bg-[#FEF2F2]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete Client
+                      </Button>
+                    )
+                  )}
                 </div>
 
                 {/* Documents & Inspection Photos */}

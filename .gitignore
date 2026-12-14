@@ -7,3 +7,5 @@ coverage/
 .env*
 !.env.example
 .roark-storage/
+.roark-db.json
+.roark-auth.key

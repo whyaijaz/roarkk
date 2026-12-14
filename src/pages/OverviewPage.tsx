@@ -3,12 +3,20 @@ import {
   ArrowUpRight,
   CalendarCheck2,
   CheckCircle2,
+  Database,
   FileCheck2,
   PhoneCall,
+  Plus,
   Sparkles,
   Zap,
 } from 'lucide-react';
-import type { ActivityEvent, DailyRevenuePoint, Lead, RevenueLedgerRow } from '../types/roark';
+import type {
+  ActivityEvent,
+  DailyRevenuePoint,
+  Lead,
+  RevenueLedgerRow,
+  UniboxThread,
+} from '../types/roark';
 import { computeOverviewKpis, formatCurrency } from '../utils/metrics';
 import { HeroSparklineChart, RevenueComparisonAreaChart } from '../components/charts/RoarkCharts';
 import { Button } from '../components/ui/primitives';
@@ -19,12 +27,13 @@ interface OverviewPageProps {
   ledger: RevenueLedgerRow[];
   dailyMetrics: DailyRevenuePoint[];
   activities: ActivityEvent[];
+  threads?: UniboxThread[];
   onNavigate: (page: NavPage) => void;
   onTriggerAiFollowup: () => Promise<void>;
   isTriggeringAi: boolean;
+  onSeedDemoWorkspace?: () => Promise<void>;
+  isSeedingDemo?: boolean;
 }
-
-const SPEED_BARS = [9, 11, 14, 10, 12, 11, 13];
 
 function getActivityIcon(category: ActivityEvent['category']) {
   switch (category) {
@@ -44,16 +53,49 @@ export function OverviewPage({
   ledger,
   dailyMetrics,
   activities,
+  threads = [],
   onNavigate,
   onTriggerAiFollowup,
   isTriggeringAi,
+  onSeedDemoWorkspace,
+  isSeedingDemo = false,
 }: OverviewPageProps) {
-  const kpis = computeOverviewKpis(leads, ledger, dailyMetrics);
+  const referenceMonth =
+    ledger[0]?.bookedDate.slice(0, 7) || new Date().toISOString().slice(0, 7);
+  const kpis = computeOverviewKpis(leads, ledger, dailyMetrics, referenceMonth, threads);
   const netDelta = kpis.recoveredThisMonth - kpis.recoveredLastMonth;
-  const bookedCount = Math.round((kpis.totalLeadsHandled * kpis.inspectionBookRatePct) / 100);
+  const isEmptyWorkspace = leads.length === 0 && ledger.length === 0;
 
   return (
     <div className="space-y-7">
+      {isEmptyWorkspace && (
+        <section
+          aria-label="Workspace onboarding"
+          className="rounded-[24px] border border-[#DBEAFE] bg-gradient-to-r from-[#EFF6FF] via-[#F8FAFC] to-[#F5F3FF] px-6 py-5 flex flex-wrap items-center justify-between gap-4"
+        >
+          <div className="space-y-1 max-w-2xl">
+            <h2 className="font-display text-[17px] font-bold text-[#111318]">
+              Your Roark revenue workspace is ready
+            </h2>
+            <p className="text-xs leading-relaxed text-[#475569]">
+              Add your first homeowner lead, connect a CRM integration in Settings, or load sample storm-recovery records to explore live pipeline, dispatch, and ROI analytics.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Button variant="secondary" onClick={() => onNavigate('Pipeline')}>
+              <Plus className="h-4 w-4" />
+              Add First Lead
+            </Button>
+            {onSeedDemoWorkspace && (
+              <Button onClick={onSeedDemoWorkspace} disabled={isSeedingDemo}>
+                <Database className="h-4 w-4" />
+                {isSeedingDemo ? 'Loading Sample Data...' : 'Load Sample Storm Data'}
+              </Button>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* Top Row: Hero Recovery Card + 3 Pastel Operations Pulse Cards */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
         {/* Left: Hero Metric Card (Soft Ice Blue) */}
@@ -62,8 +104,12 @@ export function OverviewPage({
             <h2 className="font-display text-[17px] font-semibold tracking-tight text-[#111318]">
               Recovered Revenue
             </h2>
-            <span className="font-mono text-xs font-semibold text-[#16A34A] tabular-nums">
-              +{kpis.recoveryDeltaPct}% vs last mo
+            <span
+              className={`font-mono text-xs font-semibold tabular-nums ${
+                kpis.recoveryDeltaPct >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'
+              }`}
+            >
+              {kpis.recoveryDeltaPct > 0 ? `+${kpis.recoveryDeltaPct}%` : `${kpis.recoveryDeltaPct}%`} vs last mo
             </span>
           </div>
 
@@ -76,7 +122,7 @@ export function OverviewPage({
                 <p className="mt-2 text-sm font-medium text-[#475569]">
                   Recovered this Month ·{' '}
                   <span className="font-mono text-[#16A34A] font-semibold tabular-nums">
-                    +{formatCurrency(Math.max(0, netDelta))}
+                    {netDelta >= 0 ? `+${formatCurrency(netDelta)}` : formatCurrency(netDelta)}
                   </span>
                 </p>
               </div>
@@ -124,7 +170,7 @@ export function OverviewPage({
               <div>
                 <p className="text-xs font-medium text-[#5B5470]">Speed-to-Lead</p>
                 <p className="mt-2 font-display text-[28px] font-bold tracking-[-0.03em] text-[#111318] tabular-nums leading-tight">
-                  {kpis.avgSpeedToLeadSeconds} seconds
+                  {kpis.avgSpeedToLeadSeconds > 0 ? `${kpis.avgSpeedToLeadSeconds} seconds` : '—'}
                 </p>
                 <p className="mt-1 text-xs text-[#645E78]">vs 42m industry avg</p>
               </div>
@@ -132,19 +178,23 @@ export function OverviewPage({
               {/* Latency Micro-Histogram */}
               <div className="my-4 space-y-1.5">
                 <div className="flex items-end gap-1.5 h-10" aria-hidden="true">
-                  {SPEED_BARS.map((sec, idx) => (
+                  {(kpis.speedBars.length > 0 ? kpis.speedBars : [0, 0, 0, 0, 0, 0, 0]).map((sec, idx, arr) => (
                     <div key={idx} className="flex-1 flex flex-col items-center gap-1">
                       <div
-                        style={{ height: `${Math.round((sec / 16) * 34)}px` }}
+                        style={{ height: sec > 0 ? `${Math.max(4, Math.round((sec / 20) * 34))}px` : '4px' }}
                         className={`w-full rounded-md ${
-                          idx === SPEED_BARS.length - 1 ? 'bg-[#6D28D9]' : 'bg-[#6D28D9]/25'
+                          sec === 0
+                            ? 'bg-[#6D28D9]/12'
+                            : idx === arr.length - 1
+                              ? 'bg-[#6D28D9]'
+                              : 'bg-[#6D28D9]/25'
                         }`}
                       />
                     </div>
                   ))}
                 </div>
                 <div className="flex items-center justify-between text-[10px] font-mono text-[#645E78] tabular-nums">
-                  <span>99.4% SLA</span>
+                  <span>{kpis.slaCompliancePct}% SLA</span>
                   <span>&lt;15s target</span>
                 </div>
               </div>
@@ -154,7 +204,11 @@ export function OverviewPage({
                   <Zap className="h-4.5 w-4.5" />
                 </div>
                 <span className="font-mono text-xs font-semibold text-[#16A34A] tabular-nums">
-                  -4s faster
+                  {kpis.avgSpeedToLeadSeconds > 0
+                    ? kpis.speedDeltaVsTarget <= 0
+                      ? `${kpis.speedDeltaVsTarget}s vs SLA`
+                      : `+${kpis.speedDeltaVsTarget}s vs SLA`
+                    : 'No calls yet'}
                 </span>
               </div>
             </div>
@@ -172,14 +226,14 @@ export function OverviewPage({
               {/* Channel Mix Stacked Bar */}
               <div className="my-4 space-y-2">
                 <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/75 shadow-[inset_0_1px_2px_rgba(0,0,0,0.06)]">
-                  <div className="h-full bg-[#15803D]" style={{ width: '58%' }} />
-                  <div className="h-full bg-[#4ADE80]" style={{ width: '31%' }} />
-                  <div className="h-full bg-[#BBF7D0]" style={{ width: '11%' }} />
+                  <div className="h-full bg-[#15803D]" style={{ width: `${kpis.channelMix.voicePct}%` }} />
+                  <div className="h-full bg-[#4ADE80]" style={{ width: `${kpis.channelMix.smsPct}%` }} />
+                  <div className="h-full bg-[#BBF7D0]" style={{ width: `${kpis.channelMix.lsaPct}%` }} />
                 </div>
                 <div className="flex items-center justify-between text-[10px] font-mono text-[#3F6350] tabular-nums">
-                  <span>58% Voice</span>
-                  <span>31% SMS</span>
-                  <span>11% LSA</span>
+                  <span>{kpis.channelMix.voicePct}% Voice</span>
+                  <span>{kpis.channelMix.smsPct}% SMS</span>
+                  <span>{kpis.channelMix.lsaPct}% LSA</span>
                 </div>
               </div>
 
@@ -188,7 +242,7 @@ export function OverviewPage({
                   <PhoneCall className="h-4.5 w-4.5" />
                 </div>
                 <span className="font-mono text-xs font-semibold text-[#16A34A] tabular-nums">
-                  +24.3%
+                  {kpis.leadVolumeDeltaPct > 0 ? `+${kpis.leadVolumeDeltaPct}%` : `${kpis.leadVolumeDeltaPct}%`}
                 </span>
               </div>
             </div>
@@ -212,7 +266,7 @@ export function OverviewPage({
                   />
                 </div>
                 <div className="flex items-center justify-between text-[10px] font-mono text-[#716443] tabular-nums">
-                  <span>{bookedCount} booked</span>
+                  <span>{kpis.totalBookedCount} booked</span>
                   <span>{kpis.totalLeadsHandled} total</span>
                 </div>
               </div>
@@ -222,7 +276,7 @@ export function OverviewPage({
                   <CalendarCheck2 className="h-4.5 w-4.5" />
                 </div>
                 <span className="font-mono text-xs font-semibold text-[#D97706] tabular-nums">
-                  +6.4%
+                  {kpis.bookRateDeltaPct >= 0 ? `+${kpis.bookRateDeltaPct}%` : `${kpis.bookRateDeltaPct}%`}
                 </span>
               </div>
             </div>
@@ -282,40 +336,46 @@ export function OverviewPage({
 
             <div className="relative">
               <div className="divide-y divide-white/[0.07] max-h-[214px] overflow-y-auto pr-1 pb-5 roark-scroll">
-              {activities.slice(0, 6).map((act, idx) => {
-                const Icon = getActivityIcon(act.category);
-                return (
-                  <div
-                    key={act.id}
-                    className="flex items-start justify-between gap-3 py-3 first:pt-3.5 transition-colors hover:bg-white/[0.03] rounded-lg px-1.5 -mx-1.5"
-                  >
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div
-                        className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl ${
-                          idx === 0
-                            ? 'bg-[#22C55E]/15 text-[#4ADE80]'
-                            : 'bg-white/[0.07] text-[#94A3B8]'
-                        }`}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
+              {activities.length === 0 ? (
+                <div className="py-10 text-center text-xs text-[#94A3B8]">
+                  No dispatch activity recorded yet. Trigger AI follow-up or add leads to begin logging events.
+                </div>
+              ) : (
+                activities.slice(0, 6).map((act, idx) => {
+                  const Icon = getActivityIcon(act.category);
+                  return (
+                    <div
+                      key={act.id}
+                      className="flex items-start justify-between gap-3 py-3 first:pt-3.5 transition-colors hover:bg-white/[0.03] rounded-lg px-1.5 -mx-1.5"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div
+                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl ${
+                            idx === 0
+                              ? 'bg-[#22C55E]/15 text-[#4ADE80]'
+                              : 'bg-white/[0.07] text-[#94A3B8]'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[13px] leading-snug text-[#F8FAFC] font-medium">
+                            {act.message}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#94A3B8] tabular-nums">
+                            {act.city} · {act.timestampLabel}
+                          </p>
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <p className="text-[13px] leading-snug text-[#F8FAFC] font-medium">
-                          {act.message}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-[#94A3B8] tabular-nums">
-                          {act.city} · {act.timestampLabel}
-                        </p>
-                      </div>
+                      {act.valueDelta ? (
+                        <span className="shrink-0 font-mono text-xs font-semibold text-[#4ADE80] tabular-nums">
+                          +{formatCurrency(act.valueDelta)}
+                        </span>
+                      ) : null}
                     </div>
-                    {act.valueDelta ? (
-                      <span className="shrink-0 font-mono text-xs font-semibold text-[#4ADE80] tabular-nums">
-                        +{formatCurrency(act.valueDelta)}
-                      </span>
-                    ) : null}
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
               </div>
               <div
                 aria-hidden="true"

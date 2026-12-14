@@ -49,6 +49,8 @@ export default function App() {
   const [data, setData] = useState<RoarkDatabaseState | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isTriggeringAi, setIsTriggeringAi] = useState(false);
+  const [isSeedingDemo, setIsSeedingDemo] = useState(false);
+  const [focusedLeadId, setFocusedLeadId] = useState<string | null>(null);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -69,23 +71,34 @@ export default function App() {
         setHasAccounts(status.hasAccounts);
         if (status.authenticated) {
           try {
-            const oauthRes = await roarkApi.completeGoogleSession();
+            const cookieRes = await roarkApi.restoreCookieSession();
             if (!mounted) return;
-            setAuthToken(oauthRes.token);
-            setData(oauthRes.state);
+            setAuthToken(cookieRes.token);
+            setData(cookieRes.state);
             setIsAuthenticated(true);
             setErrorMsg(null);
             setAuthChecked(true);
             return;
           } catch {
-            const state = await roarkApi.getBootstrap().catch(() => null);
-            if (!mounted) return;
-            if (state) {
-              setData(state);
+            try {
+              const oauthRes = await roarkApi.completeGoogleSession();
+              if (!mounted) return;
+              setAuthToken(oauthRes.token);
+              setData(oauthRes.state);
               setIsAuthenticated(true);
               setErrorMsg(null);
               setAuthChecked(true);
               return;
+            } catch {
+              const state = await roarkApi.getBootstrap().catch(() => null);
+              if (!mounted) return;
+              if (state) {
+                setData(state);
+                setIsAuthenticated(true);
+                setErrorMsg(null);
+                setAuthChecked(true);
+                return;
+              }
             }
           }
         }
@@ -174,6 +187,7 @@ export default function App() {
     setAuthToken(null);
     setIsAuthenticated(false);
     setData(null);
+    setFocusedLeadId(null);
     setActivePage('Overview');
     setAuthMode('login');
     window.history.replaceState(null, '', '/login');
@@ -210,7 +224,10 @@ export default function App() {
       activities={data.activities}
       leads={data.leads}
       unreadThreadCount={unreadThreadCount}
-      onSelectLeadFromSearch={() => setActivePage('Pipeline')}
+      onSelectLeadFromSearch={(lead) => {
+        setFocusedLeadId(lead.id);
+        setActivePage('Pipeline');
+      }}
       onSignOut={handleSignOut}
     >
       {errorMsg && (
@@ -225,6 +242,7 @@ export default function App() {
           ledger={data.ledger}
           dailyMetrics={data.dailyMetrics}
           activities={data.activities}
+          threads={data.threads}
           onNavigate={setActivePage}
           isTriggeringAi={isTriggeringAi}
           onTriggerAiFollowup={async () => {
@@ -234,6 +252,16 @@ export default function App() {
               setData(updated);
             } finally {
               setIsTriggeringAi(false);
+            }
+          }}
+          isSeedingDemo={isSeedingDemo}
+          onSeedDemoWorkspace={async () => {
+            setIsSeedingDemo(true);
+            try {
+              const updated = await roarkApi.seedDemoWorkspace();
+              setData(updated);
+            } finally {
+              setIsSeedingDemo(false);
             }
           }}
         />
@@ -246,14 +274,24 @@ export default function App() {
             const updated = await roarkApi.createClient(payload);
             setData(updated);
           }}
+          onUpdateClient={async (clientId, updates) => {
+            const updated = await roarkApi.updateClient(clientId, updates);
+            setData(updated);
+          }}
+          onDeleteClient={async (clientId) => {
+            const updated = await roarkApi.deleteClient(clientId);
+            setData(updated);
+          }}
         />
       )}
 
       {activePage === 'Pipeline' && (
         <PipelinePage
           leads={data.leads}
+          team={data.team}
+          focusedLeadId={focusedLeadId}
+          onClearFocusedLead={() => setFocusedLeadId(null)}
           onMoveLeadStage={async (leadId, stage) => {
-            // Optimistic immediate UI update before server round-trip completes
             setData((prev) =>
               prev
                 ? {
@@ -270,6 +308,18 @@ export default function App() {
           onCreateLead={async (payload) => {
             const res = await roarkApi.createLead(payload);
             setData(res.state);
+          }}
+          onUpdateLead={async (leadId, updates) => {
+            const updated = await roarkApi.updateLead(leadId, updates);
+            setData(updated);
+          }}
+          onDeleteLead={async (leadId) => {
+            const updated = await roarkApi.deleteLead(leadId);
+            setData(updated);
+          }}
+          onConvertToBooking={async (leadId, payload) => {
+            const updated = await roarkApi.convertLeadToBooking(leadId, payload);
+            setData(updated);
           }}
         />
       )}
@@ -294,6 +344,10 @@ export default function App() {
                 : prev,
             );
             const updated = await roarkApi.updateBooking(id, updates);
+            setData(updated);
+          }}
+          onDeleteBooking={async (id) => {
+            const updated = await roarkApi.deleteBooking(id);
             setData(updated);
           }}
           onBulkUpdateBookings={async (ids, updates) => {
@@ -327,6 +381,11 @@ export default function App() {
             setData(updated);
           }}
           onDraftAiReply={(threadId, channel) => roarkApi.draftAiReply(threadId, channel)}
+          onCreateThread={async (payload) => {
+            const updated = await roarkApi.createThread(payload);
+            setData(updated);
+          }}
+          onOpenBookings={() => setActivePage('Bookings')}
         />
       )}
 
@@ -352,10 +411,30 @@ export default function App() {
             const updated = await roarkApi.updateBooking(id, updates);
             setData(updated);
           }}
+          onDeleteBooking={async (id) => {
+            const updated = await roarkApi.deleteBooking(id);
+            setData(updated);
+          }}
         />
       )}
 
-      {activePage === 'Revenue' && <RevenuePage ledger={data.ledger} />}
+      {activePage === 'Revenue' && (
+        <RevenuePage
+          ledger={data.ledger}
+          onCreateLedgerRow={async (payload) => {
+            const updated = await roarkApi.createLedgerRow(payload);
+            setData(updated);
+          }}
+          onUpdateLedgerRow={async (rowId, updates) => {
+            const updated = await roarkApi.updateLedgerRow(rowId, updates);
+            setData(updated);
+          }}
+          onDeleteLedgerRow={async (rowId) => {
+            const updated = await roarkApi.deleteLedgerRow(rowId);
+            setData(updated);
+          }}
+        />
+      )}
 
       {activePage === 'Settings' && (
         <SettingsPage
@@ -375,6 +454,10 @@ export default function App() {
           }}
           onToggleIntegration={async (id, connected) => {
             const updated = await roarkApi.toggleIntegration(id, connected);
+            setData(updated);
+          }}
+          onSyncIntegration={async (id) => {
+            const updated = await roarkApi.syncIntegration(id);
             setData(updated);
           }}
           onUpsertTeamMember={async (member) => {

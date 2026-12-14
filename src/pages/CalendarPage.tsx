@@ -40,12 +40,12 @@ interface CalendarPageProps {
     bookingId: string,
     updates: Partial<Pick<BookingRecord, 'status' | 'date' | 'timeSlot' | 'inspectorName' | 'notes'>>,
   ) => Promise<void>;
+  onDeleteBooking?: (bookingId: string) => Promise<void>;
 }
 
 type CalendarViewMode = 'month' | 'week';
 type StatusFilter = 'All' | BookingRecord['status'];
 
-const TODAY_ISO = '2026-12-12';
 const STATUS_OPTIONS: StatusFilter[] = ['All', 'Confirmed', 'En Route', 'Completed', 'Rescheduled'];
 
 function getCompactValue(value: number): string {
@@ -58,22 +58,29 @@ export function CalendarPage({
   team,
   onCreateBooking,
   onUpdateBooking,
+  onDeleteBooking,
 }: CalendarPageProps) {
+  const todayIso = useMemo(
+    () =>
+      bookings.some((b) => b.date.startsWith('2026-12'))
+        ? '2026-12-12'
+        : new Date().toISOString().slice(0, 10),
+    [bookings],
+  );
   const [viewMode, setViewMode] = useState<CalendarViewMode>('month');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
   const [inspectorFilter, setInspectorFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const [calendarMonth, setCalendarMonth] = useState<{ year: number; monthIndex0: number }>({
-    year: 2026,
-    monthIndex0: 11, // December 2026
-  });
-  const [selectedDate, setSelectedDate] = useState<string>(TODAY_ISO);
+  const [calendarMonth, setCalendarMonth] = useState<{ year: number; monthIndex0: number }>(() =>
+    parseIsoYearMonth(todayIso),
+  );
+  const [selectedDate, setSelectedDate] = useState<string>(todayIso);
   const [activeBookingId, setActiveBookingId] = useState<string | null>(null);
   const [dayDialogDate, setDayDialogDate] = useState<string | null>(null);
 
   const [scheduleOpen, setScheduleOpen] = useState(false);
-  const [scheduleInitialDate, setScheduleInitialDate] = useState<string>('2026-12-15');
+  const [scheduleInitialDate, setScheduleInitialDate] = useState<string>(todayIso);
   const [scheduleInitialSlot, setScheduleInitialSlot] = useState<string | undefined>(undefined);
 
   const [draggedBookingId, setDraggedBookingId] = useState<string | null>(null);
@@ -121,10 +128,10 @@ export function CalendarPage({
   const bookingsByDate = useMemo(() => groupBookingsByDate(filtered), [filtered]);
 
   const monthGrid = useMemo(
-    () => buildMonthGrid(calendarMonth.year, calendarMonth.monthIndex0, TODAY_ISO),
-    [calendarMonth],
+    () => buildMonthGrid(calendarMonth.year, calendarMonth.monthIndex0, todayIso),
+    [calendarMonth, todayIso],
   );
-  const weekGrid = useMemo(() => buildWeekGrid(selectedDate, TODAY_ISO), [selectedDate]);
+  const weekGrid = useMemo(() => buildWeekGrid(selectedDate, todayIso), [selectedDate, todayIso]);
 
   const activeMonthPrefix = `${calendarMonth.year}-${String(calendarMonth.monthIndex0 + 1).padStart(2, '0')}`;
   const visibleSummary = useMemo(() => {
@@ -135,9 +142,9 @@ export function CalendarPage({
     return {
       count: relevant.length,
       value: relevant.reduce((sum, b) => sum + b.estimatedValue, 0),
-      todayCount: (bookingsByDate[TODAY_ISO] ?? []).length,
+      todayCount: (bookingsByDate[todayIso] ?? []).length,
     };
-  }, [filtered, viewMode, activeMonthPrefix, weekGrid, bookingsByDate]);
+  }, [filtered, viewMode, activeMonthPrefix, weekGrid, bookingsByDate, todayIso]);
 
   const activeBooking = useMemo(
     () => bookings.find((b) => b.id === activeBookingId) ?? null,
@@ -162,8 +169,8 @@ export function CalendarPage({
   }
 
   function handleJumpToday() {
-    setCalendarMonth({ year: 2026, monthIndex0: 11 });
-    setSelectedDate(TODAY_ISO);
+    setCalendarMonth(parseIsoYearMonth(todayIso));
+    setSelectedDate(todayIso);
     setActiveBookingId(null);
   }
 
@@ -529,6 +536,7 @@ export function CalendarPage({
         team={team}
         onClose={() => setActiveBookingId(null)}
         onUpdateBooking={onUpdateBooking}
+        onDeleteBooking={onDeleteBooking}
       />
 
       <DayAgendaModal

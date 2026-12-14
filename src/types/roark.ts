@@ -210,6 +210,8 @@ export interface RoofDocumentRecord {
 }
 
 export interface RoarkDatabaseState {
+  workspaceId?: string;
+  isSeededSample?: boolean;
   leads: Lead[];
   clients: ClientRecord[];
   bookings: BookingRecord[];

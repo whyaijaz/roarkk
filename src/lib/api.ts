@@ -3,6 +3,8 @@ import type {
   BookingRecord,
   ClientRecord,
   Lead,
+  LeadSource,
+  LedgerStatus,
   MessageChannel,
   PipelineStage,
   RoarkDatabaseState,
@@ -45,6 +47,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   const res = await fetch(url, {
+    credentials: 'include',
     ...init,
     headers,
   });
@@ -61,6 +64,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const roarkApi = {
   getAuthStatus: () => requestJson<AuthStatusResponse>('/api/auth/status'),
+  restoreCookieSession: () =>
+    requestJson<AuthSessionPayload>('/api/auth/session', {
+      method: 'POST',
+    }),
   getGoogleAuthUrl: async (): Promise<{ url: string; redirectUri?: string }> => {
     const res = await fetch('/api/auth/google/url', { credentials: 'include' });
     const body = (await res.json().catch(() => ({}))) as {
@@ -80,7 +87,6 @@ export const roarkApi = {
   completeGoogleSession: () =>
     requestJson<AuthSessionPayload>('/api/auth/google/session', {
       method: 'POST',
-      credentials: 'include',
     }),
   login: (payload: { email: string; password: string }) =>
     requestJson<AuthSessionPayload>('/api/auth/login', {
@@ -98,10 +104,17 @@ export const roarkApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  forgotPassword: (email: string) =>
+    requestJson<{ ok: boolean; delivery: 'email' | 'unavailable'; message: string }>(
+      '/api/auth/forgot-password',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      },
+    ),
   logout: () =>
     requestJson<{ ok: boolean }>('/api/auth/logout', {
       method: 'POST',
-      credentials: 'include',
     }),
   changePassword: (payload: { currentPassword: string; newPassword: string }) =>
     requestJson<RoarkDatabaseState>('/api/auth/change-password', {
@@ -125,6 +138,10 @@ export const roarkApi = {
       body: JSON.stringify({ query, limit }),
     }),
   getBootstrap: () => requestJson<RoarkDatabaseState>('/api/bootstrap'),
+  seedDemoWorkspace: () =>
+    requestJson<RoarkDatabaseState>('/api/workspace/seed-demo', {
+      method: 'POST',
+    }),
   createLead: (payload: Omit<Lead, 'id' | 'createdAt' | 'lastTouch' | 'speedToLeadSeconds' | 'avatarColor'>) =>
     requestJson<{ lead: Lead; state: RoarkDatabaseState }>('/api/leads', {
       method: 'POST',
@@ -135,10 +152,61 @@ export const roarkApi = {
       method: 'PATCH',
       body: JSON.stringify({ stage }),
     }),
+  updateLead: (
+    leadId: string,
+    updates: Partial<
+      Pick<
+        Lead,
+        | 'name'
+        | 'phone'
+        | 'email'
+        | 'address'
+        | 'city'
+        | 'jobValue'
+        | 'roarkScore'
+        | 'stage'
+        | 'source'
+        | 'roofSummary'
+        | 'insuranceCarrier'
+        | 'assignedRep'
+      >
+    >,
+  ) =>
+    requestJson<RoarkDatabaseState>(`/api/leads/${leadId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    }),
+  deleteLead: (leadId: string) =>
+    requestJson<RoarkDatabaseState>(`/api/leads/${leadId}`, {
+      method: 'DELETE',
+    }),
+  convertLeadToBooking: (
+    leadId: string,
+    payload: {
+      date: string;
+      timeSlot: string;
+      inspectorName: string;
+      inspectionType: BookingRecord['inspectionType'];
+      notes?: string;
+    },
+  ) =>
+    requestJson<RoarkDatabaseState>(`/api/leads/${leadId}/convert-booking`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   createClient: (payload: Omit<ClientRecord, 'id'>) =>
     requestJson<RoarkDatabaseState>('/api/clients', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  updateClient: (clientId: string, updates: Partial<Omit<ClientRecord, 'id'>>) =>
+    requestJson<RoarkDatabaseState>(`/api/clients/${clientId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    }),
+  deleteClient: (clientId: string) =>
+    requestJson<RoarkDatabaseState>(`/api/clients/${clientId}`, {
+      method: 'DELETE',
     }),
   createBooking: (payload: Omit<BookingRecord, 'id' | 'status'>) =>
     requestJson<RoarkDatabaseState>('/api/bookings', {
@@ -158,6 +226,10 @@ export const roarkApi = {
       method: 'PATCH',
       body: JSON.stringify(updates),
     }),
+  deleteBooking: (bookingId: string) =>
+    requestJson<RoarkDatabaseState>(`/api/bookings/${bookingId}`, {
+      method: 'DELETE',
+    }),
   bulkUpdateBookings: (
     ids: string[],
     updates: Partial<Pick<BookingRecord, 'status' | 'inspectorName'>>,
@@ -165,6 +237,18 @@ export const roarkApi = {
     requestJson<RoarkDatabaseState>('/api/bookings/bulk', {
       method: 'PATCH',
       body: JSON.stringify({ ids, ...updates }),
+    }),
+  createThread: (payload: {
+    leadName: string;
+    address: string;
+    city: string;
+    channel: MessageChannel;
+    jobValue?: number;
+    initialMessage: string;
+  }) =>
+    requestJson<RoarkDatabaseState>('/api/threads', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
   sendMessage: (threadId: string, body: string, channel: MessageChannel) =>
     requestJson<RoarkDatabaseState>(`/api/threads/${threadId}/messages`, {
@@ -174,6 +258,41 @@ export const roarkApi = {
   markThreadRead: (threadId: string) =>
     requestJson<RoarkDatabaseState>(`/api/threads/${threadId}/read`, {
       method: 'POST',
+    }),
+  createLedgerRow: (payload: {
+    leadName: string;
+    city: string;
+    originalStatus?: string;
+    aiCallDate?: string;
+    bookedDate: string;
+    jobValue: number;
+    roarkFee?: number;
+    status: LedgerStatus;
+    leadSource: LeadSource;
+    roofNotes?: string;
+  }) =>
+    requestJson<RoarkDatabaseState>('/api/ledger', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateLedgerRow: (
+    rowId: string,
+    updates: {
+      leadName?: string;
+      city?: string;
+      status?: LedgerStatus;
+      jobValue?: number;
+      roarkFee?: number;
+      roofNotes?: string;
+    },
+  ) =>
+    requestJson<RoarkDatabaseState>(`/api/ledger/${rowId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    }),
+  deleteLedgerRow: (rowId: string) =>
+    requestJson<RoarkDatabaseState>(`/api/ledger/${rowId}`, {
+      method: 'DELETE',
     }),
   triggerAiFollowup: () =>
     requestJson<RoarkDatabaseState>('/api/ai/trigger-followup', {
@@ -218,6 +337,7 @@ export const roarkApi = {
     );
     const isRemoteSigned = /^https?:\/\//i.test(signedUrl);
     const res = await fetch(signedUrl, {
+      credentials: isRemoteSigned ? 'omit' : 'include',
       headers:
         !isRemoteSigned && inMemoryAuthToken
           ? { Authorization: `Bearer ${inMemoryAuthToken}` }
@@ -249,6 +369,10 @@ export const roarkApi = {
     requestJson<RoarkDatabaseState>(`/api/settings/integrations/${integrationId}`, {
       method: 'PATCH',
       body: JSON.stringify({ connected }),
+    }),
+  syncIntegration: (integrationId: string) =>
+    requestJson<RoarkDatabaseState>(`/api/settings/integrations/${integrationId}/sync`, {
+      method: 'POST',
     }),
   upsertTeamMember: (member: Omit<TeamMember, 'id'> & { id?: string }) =>
     requestJson<RoarkDatabaseState>('/api/settings/team', {

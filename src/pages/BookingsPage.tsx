@@ -36,6 +36,7 @@ interface BookingsPageProps {
     bookingId: string,
     updates: Partial<Pick<BookingRecord, 'status' | 'date' | 'timeSlot' | 'inspectorName' | 'notes'>>,
   ) => Promise<void>;
+  onDeleteBooking?: (bookingId: string) => Promise<void>;
   onBulkUpdateBookings: (
     bookingIds: string[],
     updates: Partial<Pick<BookingRecord, 'status' | 'inspectorName'>>,
@@ -45,7 +46,6 @@ interface BookingsPageProps {
 
 type QueueFilter = 'All' | 'Today' | BookingRecord['status'];
 
-const TODAY_ISO = '2026-12-12';
 const FILTER_TABS: QueueFilter[] = ['All', 'Today', 'Confirmed', 'En Route', 'Completed', 'Rescheduled'];
 
 export function BookingsPage({
@@ -53,9 +53,17 @@ export function BookingsPage({
   team,
   onCreateBooking,
   onUpdateBooking,
+  onDeleteBooking,
   onBulkUpdateBookings,
   onOpenCalendar,
 }: BookingsPageProps) {
+  const todayIso = useMemo(
+    () =>
+      bookings.some((b) => b.date.startsWith('2026-12'))
+        ? '2026-12-12'
+        : new Date().toISOString().slice(0, 10),
+    [bookings],
+  );
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('All');
   const [inspectorFilter, setInspectorFilter] = useState<string>('All');
   const [sortMode, setSortMode] = useState<BookingSortMode>('priority');
@@ -95,20 +103,20 @@ export function BookingsPage({
       Rescheduled: 0,
     };
     for (const b of baseFiltered) {
-      if (b.date === TODAY_ISO) counts.Today += 1;
+      if (b.date === todayIso) counts.Today += 1;
       counts[b.status] += 1;
     }
     return counts;
-  }, [baseFiltered]);
+  }, [baseFiltered, todayIso]);
 
   const rows = useMemo(() => {
     const matching = baseFiltered.filter((b) => {
       if (queueFilter === 'All') return true;
-      if (queueFilter === 'Today') return b.date === TODAY_ISO;
+      if (queueFilter === 'Today') return b.date === todayIso;
       return b.status === queueFilter;
     });
-    return sortBookingsForQueue(matching, sortMode, TODAY_ISO);
-  }, [baseFiltered, queueFilter, sortMode]);
+    return sortBookingsForQueue(matching, sortMode, todayIso);
+  }, [baseFiltered, queueFilter, sortMode, todayIso]);
 
   const activeBooking = useMemo(
     () => bookings.find((b) => b.id === activeBookingId) ?? null,
@@ -116,7 +124,7 @@ export function BookingsPage({
   );
 
   const summary = useMemo(() => {
-    const todayJobs = bookings.filter((b) => b.date === TODAY_ISO);
+    const todayJobs = bookings.filter((b) => b.date === todayIso);
     const todayValue = todayJobs.reduce((sum, b) => sum + b.estimatedValue, 0);
     const enRouteList = bookings.filter((b) => b.status === 'En Route');
     const confirmedCount = bookings.filter((b) => b.status === 'Confirmed').length;
@@ -131,7 +139,7 @@ export function BookingsPage({
       totalCount: bookings.length,
       totalValue,
     };
-  }, [bookings]);
+  }, [bookings, todayIso]);
 
   const visibleIds = useMemo(() => rows.map((r) => r.id), [rows]);
   const allVisibleSelected =
@@ -439,7 +447,7 @@ export function BookingsPage({
             <tbody className="divide-y divide-[#F1F3F7] text-sm">
               {rows.map((booking) => {
                 const style = BOOKING_STATUS_STYLES[booking.status];
-                const isToday = booking.date === TODAY_ISO;
+                const isToday = booking.date === todayIso;
                 const isChecked = selectedIds.includes(booking.id);
                 const isBusy = busyId === booking.id;
 
@@ -597,11 +605,12 @@ export function BookingsPage({
         team={team}
         onClose={() => setActiveBookingId(null)}
         onUpdateBooking={onUpdateBooking}
+        onDeleteBooking={onDeleteBooking}
       />
 
       <ScheduleBookingModal
         open={scheduleOpen}
-        initialDate="2026-12-15"
+        initialDate={todayIso}
         team={team}
         onOpenChange={setScheduleOpen}
         onCreateBooking={onCreateBooking}

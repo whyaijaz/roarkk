@@ -9,9 +9,17 @@ create extension if not exists pg_cron;
 create extension if not exists pgmq;
 create extension if not exists pg_net;
 
--- 2. Operator Profiles (Linked to Supabase Auth — Email & Google OAuth)
+-- 2. Workspaces & Operator Profiles (Multi-Tenant Auth — Email & Google OAuth)
+create table if not exists public.workspaces (
+  id text primary key,
+  name text not null,
+  owner_user_id uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
 create table if not exists public.operator_profiles (
   id uuid primary key references auth.users(id) on delete cascade,
+  workspace_id text not null default 'ws-default' references public.workspaces(id) on delete cascade,
   email text unique not null,
   full_name text not null,
   company_name text not null default 'Apex Crest Roofing & Restoration',
@@ -23,15 +31,74 @@ create table if not exists public.operator_profiles (
   updated_at timestamptz not null default now()
 );
 
+alter table public.operator_profiles
+  add column if not exists workspace_id text not null default 'ws-default';
+
+create table if not exists public.workspace_members (
+  workspace_id text not null references public.workspaces(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  role text not null default 'owner',
+  created_at timestamptz not null default now(),
+  primary key (workspace_id, user_id)
+);
+
+insert into public.workspaces (id, name)
+values ('ws-default', 'Apex Crest Roofing & Restoration')
+on conflict (id) do nothing;
+
+create or replace function public.is_workspace_member(target_workspace_id text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    auth.role() = 'service_role'
+    or exists (
+      select 1
+      from public.workspace_members wm
+      where wm.workspace_id = target_workspace_id
+        and wm.user_id = auth.uid()
+    )
+    or exists (
+      select 1
+      from public.operator_profiles op
+      where op.workspace_id = target_workspace_id
+        and op.id = auth.uid()
+    );
+$$;
+
 create or replace function public.handle_new_auth_user()
 returns trigger
 language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_workspace_id text;
+  v_company text;
 begin
+  v_workspace_id := coalesce(
+    nullif(new.raw_user_meta_data ->> 'workspace_id', ''),
+    'ws-' || replace(new.id::text, '-', '')
+  );
+  v_company := coalesce(
+    nullif(new.raw_user_meta_data ->> 'company_name', ''),
+    'Roark Roofing Workspace'
+  );
+
+  insert into public.workspaces (id, name, owner_user_id)
+  values (v_workspace_id, v_company, new.id)
+  on conflict (id) do nothing;
+
+  insert into public.workspace_members (workspace_id, user_id, role)
+  values (v_workspace_id, new.id, 'owner')
+  on conflict (workspace_id, user_id) do nothing;
+
   insert into public.operator_profiles (
     id,
+    workspace_id,
     email,
     full_name,
     company_name,
@@ -42,9 +109,10 @@ begin
   )
   values (
     new.id,
+    v_workspace_id,
     coalesce(new.email, ''),
     coalesce(new.raw_user_meta_data ->> 'full_name', new.raw_user_meta_data ->> 'name', split_part(coalesce(new.email, 'operator'), '@', 1)),
-    coalesce(new.raw_user_meta_data ->> 'company_name', 'Apex Crest Roofing & Restoration'),
+    v_company,
     coalesce(new.raw_user_meta_data ->> 'role_title', 'VP of Operations'),
     coalesce(new.raw_user_meta_data ->> 'avatar_id', 'zoia'),
     coalesce(new.raw_app_meta_data ->> 'provider', 'email'),
@@ -66,9 +134,10 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_auth_user();
 
--- 3. Core Roofing Operations & CRM Tables
+-- 3. Core Roofing Operations & CRM Tables (Multi-Tenant Workspace Scoped)
 create table if not exists public.leads (
   id text primary key,
+  workspace_id text not null default 'ws-default',
   name text not null,
   phone text not null,
   email text not null,
@@ -88,13 +157,15 @@ create table if not exists public.leads (
   created_at timestamptz not null default now()
 );
 
-create index if not exists leads_stage_idx on public.leads (stage);
+alter table public.leads add column if not exists workspace_id text not null default 'ws-default';
+create index if not exists leads_workspace_stage_idx on public.leads (workspace_id, stage);
 create index if not exists leads_embedding_hnsw_idx
   on public.leads using hnsw (embedding vector_cosine_ops)
   with (m = 16, ef_construction = 64);
 
 create table if not exists public.clients (
   id text primary key,
+  workspace_id text not null default 'ws-default',
   name text not null,
   property_address text not null,
   city text not null,
@@ -109,8 +180,12 @@ create table if not exists public.clients (
   last_service_date date not null
 );
 
+alter table public.clients add column if not exists workspace_id text not null default 'ws-default';
+create index if not exists clients_workspace_idx on public.clients (workspace_id);
+
 create table if not exists public.bookings (
   id text primary key,
+  workspace_id text not null default 'ws-default',
   lead_id text references public.leads(id) on delete set null,
   homeowner_name text not null,
   address text not null,
@@ -124,10 +199,12 @@ create table if not exists public.bookings (
   notes text not null default ''
 );
 
-create index if not exists bookings_date_idx on public.bookings (date, status);
+alter table public.bookings add column if not exists workspace_id text not null default 'ws-default';
+create index if not exists bookings_date_idx on public.bookings (workspace_id, date, status);
 
 create table if not exists public.revenue_ledger (
   id text primary key,
+  workspace_id text not null default 'ws-default',
   lead_id text references public.leads(id) on delete set null,
   lead_name text not null,
   city text not null,
@@ -142,8 +219,12 @@ create table if not exists public.revenue_ledger (
   is_featured_roi boolean not null default false
 );
 
+alter table public.revenue_ledger add column if not exists workspace_id text not null default 'ws-default';
+create index if not exists revenue_ledger_workspace_idx on public.revenue_ledger (workspace_id, booked_date);
+
 create table if not exists public.unibox_threads (
   id text primary key,
+  workspace_id text not null default 'ws-default',
   lead_name text not null,
   address text not null,
   city text not null,
@@ -157,8 +238,12 @@ create table if not exists public.unibox_threads (
   messages jsonb not null default '[]'::jsonb
 );
 
+alter table public.unibox_threads add column if not exists workspace_id text not null default 'ws-default';
+create index if not exists unibox_threads_workspace_idx on public.unibox_threads (workspace_id);
+
 create table if not exists public.activity_events (
   id text primary key,
+  workspace_id text not null default 'ws-default',
   message text not null,
   city text not null,
   category text not null,
@@ -167,17 +252,25 @@ create table if not exists public.activity_events (
   value_delta integer
 );
 
+alter table public.activity_events add column if not exists workspace_id text not null default 'ws-default';
+create index if not exists activity_events_workspace_idx on public.activity_events (workspace_id, created_at desc);
+
 create table if not exists public.daily_metrics (
-  date date primary key,
+  workspace_id text not null default 'ws-default',
+  date date not null,
   day text not null,
   current_month integer not null default 0,
   last_month integer not null default 0,
   leads_handled integer not null default 0,
-  inspections_booked integer not null default 0
+  inspections_booked integer not null default 0,
+  primary key (workspace_id, date)
 );
+
+alter table public.daily_metrics add column if not exists workspace_id text not null default 'ws-default';
 
 create table if not exists public.team_members (
   id text primary key,
+  workspace_id text not null default 'ws-default',
   name text not null,
   email text not null,
   role text not null,
@@ -187,8 +280,12 @@ create table if not exists public.team_members (
   status text not null default 'Active'
 );
 
+alter table public.team_members add column if not exists workspace_id text not null default 'ws-default';
+create index if not exists team_members_workspace_idx on public.team_members (workspace_id);
+
 create table if not exists public.integrations (
   id text primary key,
+  workspace_id text not null default 'ws-default',
   name text not null,
   category text not null,
   description text not null,
@@ -198,15 +295,22 @@ create table if not exists public.integrations (
   webhook_url text not null default ''
 );
 
+alter table public.integrations add column if not exists workspace_id text not null default 'ws-default';
+create index if not exists integrations_workspace_idx on public.integrations (workspace_id);
+
 create table if not exists public.workspace_settings (
-  id text primary key default 'default',
+  id text primary key default 'ws-default',
+  workspace_id text not null default 'ws-default',
   profile jsonb not null,
   billing jsonb not null,
   updated_at timestamptz not null default now()
 );
 
+alter table public.workspace_settings add column if not exists workspace_id text not null default 'ws-default';
+
 create table if not exists public.roof_documents (
   id text primary key,
+  workspace_id text not null default 'ws-default',
   client_id text references public.clients(id) on delete set null,
   booking_id text references public.bookings(id) on delete set null,
   lead_id text references public.leads(id) on delete set null,
@@ -220,12 +324,14 @@ create table if not exists public.roof_documents (
   created_at timestamptz not null default now()
 );
 
+alter table public.roof_documents add column if not exists workspace_id text not null default 'ws-default';
 create index if not exists roof_documents_links_idx
-  on public.roof_documents (client_id, booking_id, lead_id);
+  on public.roof_documents (workspace_id, client_id, booking_id, lead_id);
 
 -- 4. pgvector Knowledge Index & Semantic Similarity Search
 create table if not exists public.lead_knowledge_chunks (
   id uuid primary key default gen_random_uuid(),
+  workspace_id text not null default 'ws-default',
   lead_id text references public.leads(id) on delete cascade,
   chunk_type text not null default 'roof_summary',
   content text not null,
@@ -234,6 +340,7 @@ create table if not exists public.lead_knowledge_chunks (
   created_at timestamptz not null default now()
 );
 
+alter table public.lead_knowledge_chunks add column if not exists workspace_id text not null default 'ws-default';
 create index if not exists lead_knowledge_chunks_hnsw_idx
   on public.lead_knowledge_chunks using hnsw (embedding vector_cosine_ops)
   with (m = 16, ef_construction = 64);
@@ -241,7 +348,8 @@ create index if not exists lead_knowledge_chunks_hnsw_idx
 create or replace function public.match_leads_semantic(
   query_embedding vector(768),
   match_threshold float default 0.35,
-  match_count int default 8
+  match_count int default 8,
+  p_workspace_id text default 'ws-default'
 )
 returns table (
   lead_id text,
@@ -264,7 +372,8 @@ as $$
     l.roof_summary,
     1 - (l.embedding <=> query_embedding) as similarity
   from public.leads l
-  where l.embedding is not null
+  where l.workspace_id = coalesce(nullif(p_workspace_id, ''), 'ws-default')
+    and l.embedding is not null
     and 1 - (l.embedding <=> query_embedding) >= match_threshold
   order by l.embedding <=> query_embedding asc
   limit greatest(match_count, 1);
@@ -478,16 +587,17 @@ select cron.schedule(
   'roark-daily-metrics-rollup',
   '0 2 * * *',
   $$
-    insert into public.daily_metrics (date, day, current_month, last_month, leads_handled, inspections_booked)
-    values (
+    insert into public.daily_metrics (workspace_id, date, day, current_month, last_month, leads_handled, inspections_booked)
+    select
+      w.id,
       current_date,
       to_char(current_date, 'Mon DD'),
-      coalesce((select sum(job_value) from public.revenue_ledger where booked_date = current_date), 0),
+      coalesce((select sum(job_value) from public.revenue_ledger where workspace_id = w.id and booked_date = current_date), 0),
       0,
-      coalesce((select count(*) from public.leads where created_at::date = current_date), 0),
-      coalesce((select count(*) from public.bookings where date = current_date), 0)
-    )
-    on conflict (date) do update
+      coalesce((select count(*) from public.leads where workspace_id = w.id and created_at::date = current_date), 0),
+      coalesce((select count(*) from public.bookings where workspace_id = w.id and date = current_date), 0)
+    from public.workspaces w
+    on conflict (workspace_id, date) do update
     set current_month = excluded.current_month,
         leads_handled = excluded.leads_handled,
         inspections_booked = excluded.inspections_booked;
@@ -562,7 +672,9 @@ begin
 end;
 $$;
 
--- 8. Row Level Security Policies
+-- 8. Row Level Security Policies (Multi-Tenant Workspace Isolation)
+alter table public.workspaces enable row level security;
+alter table public.workspace_members enable row level security;
 alter table public.operator_profiles enable row level security;
 alter table public.leads enable row level security;
 alter table public.clients enable row level security;
@@ -578,15 +690,25 @@ alter table public.roof_documents enable row level security;
 alter table public.lead_knowledge_chunks enable row level security;
 alter table public.backend_jobs enable row level security;
 
+drop policy if exists "Workspace members view workspace" on public.workspaces;
+create policy "Workspace members view workspace"
+  on public.workspaces for select
+  using (public.is_workspace_member(id));
+
+drop policy if exists "Members read own memberships" on public.workspace_members;
+create policy "Members read own memberships"
+  on public.workspace_members for select
+  using (auth.uid() = user_id or auth.role() = 'service_role');
+
 drop policy if exists "Operators can view own profile" on public.operator_profiles;
 create policy "Operators can view own profile"
   on public.operator_profiles for select
-  using (auth.uid() = id);
+  using (auth.uid() = id or auth.role() = 'service_role');
 
 drop policy if exists "Operators can update own profile" on public.operator_profiles;
 create policy "Operators can update own profile"
   on public.operator_profiles for update
-  using (auth.uid() = id);
+  using (auth.uid() = id or auth.role() = 'service_role');
 
 do $$
 declare
@@ -604,15 +726,21 @@ begin
     'integrations',
     'workspace_settings',
     'roof_documents',
-    'lead_knowledge_chunks',
-    'backend_jobs'
+    'lead_knowledge_chunks'
   ]
   loop
     execute format('drop policy if exists "Authenticated workspace access" on public.%I', t);
+    execute format('drop policy if exists "Tenant workspace isolation" on public.%I', t);
     execute format(
-      'create policy "Authenticated workspace access" on public.%I for all using (auth.role() in (''authenticated'', ''service_role'')) with check (auth.role() in (''authenticated'', ''service_role''))',
+      'create policy "Tenant workspace isolation" on public.%I for all using (public.is_workspace_member(workspace_id)) with check (public.is_workspace_member(workspace_id))',
       t
     );
   end loop;
 end;
 $$;
+
+drop policy if exists "Authenticated workspace access" on public.backend_jobs;
+create policy "Authenticated workspace access"
+  on public.backend_jobs for all
+  using (auth.role() in ('authenticated', 'service_role'))
+  with check (auth.role() in ('authenticated', 'service_role'));

@@ -131,3 +131,18 @@ test('filterLedgerRows filters by date range, status, source, and search', () =>
   assert.equal(summary.totalJobValue, 68000);
   assert.equal(summary.totalRoarkFees, 1294);
 });
+
+test('computeOverviewKpis returns zeroed metrics for empty fresh workspace and dynamic SLA/mix for active workspace', () => {
+  const empty = computeOverviewKpis([], [], [], '2026-12', []);
+  assert.equal(empty.recoveredThisMonth, 0);
+  assert.equal(empty.totalLeadsHandled, 0);
+  assert.equal(empty.avgSpeedToLeadSeconds, 0);
+  assert.equal(empty.channelMix.voicePct, 0);
+  assert.equal(empty.speedBars.length, 0);
+
+  const active = computeOverviewKpis(sampleLeads, sampleLedger, sampleDaily, '2026-12');
+  assert.equal(active.slaCompliancePct, 100);
+  assert.equal(active.speedBars.length, 2);
+  assert.equal(active.channelMix.voicePct + active.channelMix.smsPct + active.channelMix.lsaPct, 100);
+});
+

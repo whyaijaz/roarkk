@@ -7,6 +7,7 @@ import {
   Navigation,
   Plus,
   RefreshCw,
+  Trash2,
   UserCheck,
 } from 'lucide-react';
 import type { BookingRecord, TeamMember } from '../../types/roark';
@@ -82,6 +83,7 @@ interface BookingDetailModalProps {
     bookingId: string,
     updates: Partial<Pick<BookingRecord, 'status' | 'date' | 'timeSlot' | 'inspectorName' | 'notes'>>,
   ) => Promise<void>;
+  onDeleteBooking?: (bookingId: string) => Promise<void>;
 }
 
 export function BookingDetailModal({
@@ -89,6 +91,7 @@ export function BookingDetailModal({
   team,
   onClose,
   onUpdateBooking,
+  onDeleteBooking,
 }: BookingDetailModalProps) {
   const [rescheduling, setRescheduling] = useState(false);
   const [nextDate, setNextDate] = useState('');
@@ -96,10 +99,12 @@ export function BookingDetailModal({
   const [nextInspector, setNextInspector] = useState('');
   const [nextNotes, setNextNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     if (booking) {
       setRescheduling(false);
+      setConfirmDelete(false);
       setNextDate(booking.date);
       setNextTimeSlot(booking.timeSlot);
       setNextInspector(booking.inspectorName);
@@ -265,7 +270,7 @@ export function BookingDetailModal({
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button variant="secondary" size="sm" onClick={onClose}>
                     Close
                   </Button>
@@ -278,6 +283,47 @@ export function BookingDetailModal({
                     <RefreshCw className="h-3.5 w-3.5" />
                     Edit / Reschedule
                   </Button>
+                  {onDeleteBooking && (
+                    confirmDelete ? (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setConfirmDelete(false)}
+                          disabled={isSaving}
+                        >
+                          Keep
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          disabled={isSaving}
+                          onClick={async () => {
+                            setIsSaving(true);
+                            try {
+                              await onDeleteBooking(booking.id);
+                              onClose();
+                            } finally {
+                              setIsSaving(false);
+                            }
+                          }}
+                        >
+                          Confirm Delete
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={isSaving}
+                        onClick={() => setConfirmDelete(true)}
+                        className="text-[#DC2626] hover:bg-[#FEF2F2]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </Button>
+                    )
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">

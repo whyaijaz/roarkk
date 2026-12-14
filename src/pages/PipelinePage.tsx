@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -11,12 +11,24 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
-import { ArrowRight, MapPin, Plus, Search, Shield, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  CalendarPlus,
+  MapPin,
+  Pencil,
+  Plus,
+  Search,
+  Shield,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import {
   PIPELINE_STAGES,
+  type BookingRecord,
   type Lead,
   type LeadSource,
   type PipelineStage,
+  type TeamMember,
 } from '../types/roark';
 import { formatCurrency, groupLeadsByStage } from '../utils/metrics';
 import { LeadAvatar } from '../components/ui/RoarkBrand';
@@ -33,12 +45,47 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/primitives';
+import { INSPECTION_TYPES } from '../components/bookings/BookingModals';
 
 interface PipelinePageProps {
   leads: Lead[];
+  team?: TeamMember[];
+  focusedLeadId?: string | null;
+  onClearFocusedLead?: () => void;
   onMoveLeadStage: (leadId: string, stage: PipelineStage) => Promise<void>;
   onCreateLead: (
     payload: Omit<Lead, 'id' | 'createdAt' | 'lastTouch' | 'speedToLeadSeconds' | 'avatarColor'>,
+  ) => Promise<void>;
+  onUpdateLead?: (
+    leadId: string,
+    updates: Partial<
+      Pick<
+        Lead,
+        | 'name'
+        | 'phone'
+        | 'email'
+        | 'address'
+        | 'city'
+        | 'jobValue'
+        | 'roarkScore'
+        | 'stage'
+        | 'source'
+        | 'roofSummary'
+        | 'insuranceCarrier'
+        | 'assignedRep'
+      >
+    >,
+  ) => Promise<void>;
+  onDeleteLead?: (leadId: string) => Promise<void>;
+  onConvertToBooking?: (
+    leadId: string,
+    payload: {
+      date: string;
+      timeSlot: string;
+      inspectorName: string;
+      inspectionType: BookingRecord['inspectionType'];
+      notes?: string;
+    },
   ) => Promise<void>;
 }
 
@@ -247,14 +294,75 @@ function KanbanColumn({
 
 export function PipelinePage({
   leads,
+  team = [],
+  focusedLeadId,
+  onClearFocusedLead,
   onMoveLeadStage,
   onCreateLead,
+  onUpdateLead,
+  onDeleteLead,
+  onConvertToBooking,
 }: PipelinePageProps) {
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'All' | LeadSource>('All');
   const [activeDragLead, setActiveDragLead] = useState<Lead | null>(null);
-  const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
+  const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [newLeadOpen, setNewLeadOpen] = useState(false);
+
+  const selectedLead = useMemo(
+    () => leads.find((l) => l.id === selectedLeadId) ?? null,
+    [leads, selectedLeadId],
+  );
+
+  const [leadModalPanel, setLeadModalPanel] = useState<'overview' | 'edit' | 'book'>('overview');
+  const [confirmDeleteLead, setConfirmDeleteLead] = useState(false);
+  const [modalBusy, setModalBusy] = useState(false);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    address: '',
+    city: '',
+    jobValue: '',
+    roarkScore: '',
+    insuranceCarrier: '',
+    assignedRep: '',
+    roofSummary: '',
+  });
+  const [bookingForm, setBookingForm] = useState({
+    date: new Date().toISOString().slice(0, 10),
+    timeSlot: '10:00 AM - 11:00 AM',
+    inspectorName: team[0]?.name ?? 'Assigned Inspector',
+    inspectionType: 'Hail Claim Audit' as BookingRecord['inspectionType'],
+    notes: '',
+  });
+
+  useEffect(() => {
+    if (focusedLeadId) {
+      setSelectedLeadId(focusedLeadId);
+      setLeadModalPanel('overview');
+      setConfirmDeleteLead(false);
+      onClearFocusedLead?.();
+    }
+  }, [focusedLeadId, onClearFocusedLead]);
+
+  useEffect(() => {
+    if (selectedLead) {
+      setEditForm({
+        name: selectedLead.name,
+        address: selectedLead.address,
+        city: selectedLead.city,
+        jobValue: String(selectedLead.jobValue),
+        roarkScore: String(selectedLead.roarkScore),
+        insuranceCarrier: selectedLead.insuranceCarrier,
+        assignedRep: selectedLead.assignedRep,
+        roofSummary: selectedLead.roofSummary,
+      });
+      setBookingForm((prev) => ({
+        ...prev,
+        inspectorName: selectedLead.assignedRep || team[0]?.name || 'Assigned Inspector',
+        notes: selectedLead.roofSummary,
+      }));
+    }
+  }, [selectedLead, team]);
 
   const [form, setForm] = useState<{
     name: string;
@@ -442,7 +550,11 @@ export function PipelinePage({
                 stageIndex={idx}
                 leads={grouped[stage].items}
                 totalValue={grouped[stage].totalValue}
-                onSelectLead={setSelectedLead}
+                onSelectLead={(lead) => {
+                  setSelectedLeadId(lead.id);
+                  setLeadModalPanel('overview');
+                  setConfirmDeleteLead(false);
+                }}
                 onQuickAdvance={onMoveLeadStage}
               />
             ))}
@@ -470,7 +582,16 @@ export function PipelinePage({
       </DndContext>
 
       {/* Lead Intelligence Modal */}
-      <Dialog open={!!selectedLead} onOpenChange={(o) => !o && setSelectedLead(null)}>
+      <Dialog
+        open={!!selectedLead}
+        onOpenChange={(o) => {
+          if (!o) {
+            setSelectedLeadId(null);
+            setLeadModalPanel('overview');
+            setConfirmDeleteLead(false);
+          }
+        }}
+      >
         <DialogContent className="max-w-lg">
           {selectedLead && (
             <>
@@ -508,45 +629,340 @@ export function PipelinePage({
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-[#EAECEF] p-4 space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111318]">
-                    <Sparkles className="h-3.5 w-3.5 text-[#3B82F6]" />
-                    Roark Damage &amp; Claim Summary
-                  </div>
-                  <p className="text-xs leading-relaxed text-[#475569]">
-                    {selectedLead.roofSummary}
-                  </p>
-                  <div className="pt-2 flex flex-wrap items-center gap-4 text-xs text-[#64748B]">
-                    <span>Carrier: <strong className="text-[#111318]">{selectedLead.insuranceCarrier}</strong></span>
-                    <span>Source: <strong className="text-[#111318]">{selectedLead.source}</strong></span>
-                    <span>Rep: <strong className="text-[#111318]">{selectedLead.assignedRep}</strong></span>
-                  </div>
-                </div>
+                {leadModalPanel === 'overview' && (
+                  <>
+                    <div className="rounded-2xl border border-[#EAECEF] p-4 space-y-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111318]">
+                        <Sparkles className="h-3.5 w-3.5 text-[#3B82F6]" />
+                        Roark Damage &amp; Claim Summary
+                      </div>
+                      <p className="text-xs leading-relaxed text-[#475569]">
+                        {selectedLead.roofSummary}
+                      </p>
+                      <div className="pt-2 flex flex-wrap items-center gap-4 text-xs text-[#64748B]">
+                        <span>Carrier: <strong className="text-[#111318]">{selectedLead.insuranceCarrier}</strong></span>
+                        <span>Source: <strong className="text-[#111318]">{selectedLead.source}</strong></span>
+                        <span>Rep: <strong className="text-[#111318]">{selectedLead.assignedRep}</strong></span>
+                      </div>
+                    </div>
 
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-[#111318] flex items-center gap-1.5">
-                    <Shield className="h-3.5 w-3.5 text-[#64748B]" />
-                    Move Pipeline Stage
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {PIPELINE_STAGES.map((st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={async () => {
-                          await onMoveLeadStage(selectedLead.id, st);
-                          setSelectedLead({ ...selectedLead, stage: st });
-                        }}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
-                          selectedLead.stage === st
-                            ? 'bg-[#141518] text-white'
-                            : 'bg-[#F4F6FA] text-[#475569] hover:bg-[#EAECEF] hover:text-[#111318]'
-                        }`}
+                    <div className="space-y-2">
+                      <p className="text-xs font-semibold text-[#111318] flex items-center gap-1.5">
+                        <Shield className="h-3.5 w-3.5 text-[#64748B]" />
+                        Move Pipeline Stage
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {PIPELINE_STAGES.map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={async () => {
+                              await onMoveLeadStage(selectedLead.id, st);
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                              selectedLead.stage === st
+                                ? 'bg-[#141518] text-white'
+                                : 'bg-[#F4F6FA] text-[#475569] hover:bg-[#EAECEF] hover:text-[#111318]'
+                            }`}
+                          >
+                            {st}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {leadModalPanel === 'edit' && onUpdateLead && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setModalBusy(true);
+                      try {
+                        await onUpdateLead(selectedLead.id, {
+                          name: editForm.name.trim(),
+                          address: editForm.address.trim(),
+                          city: editForm.city.trim(),
+                          jobValue: Number(editForm.jobValue) || selectedLead.jobValue,
+                          roarkScore: Math.min(
+                            100,
+                            Math.max(1, Number(editForm.roarkScore) || selectedLead.roarkScore),
+                          ),
+                          insuranceCarrier: editForm.insuranceCarrier.trim(),
+                          assignedRep: editForm.assignedRep.trim(),
+                          roofSummary: editForm.roofSummary.trim(),
+                        });
+                        setLeadModalPanel('overview');
+                      } finally {
+                        setModalBusy(false);
+                      }
+                    }}
+                    className="rounded-2xl border border-[#EAECEF] bg-[#FAFBFD] p-4 space-y-3"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Homeowner</span>
+                        <input
+                          required
+                          value={editForm.name}
+                          onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>City</span>
+                        <input
+                          required
+                          value={editForm.city}
+                          onChange={(e) => setEditForm({ ...editForm, city: e.target.value })}
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                        />
+                      </label>
+                    </div>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                      <span>Address</span>
+                      <input
+                        required
+                        value={editForm.address}
+                        onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+                        className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                      />
+                    </label>
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Value ($)</span>
+                        <input
+                          type="number"
+                          value={editForm.jobValue}
+                          onChange={(e) => setEditForm({ ...editForm, jobValue: e.target.value })}
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 font-mono text-xs text-[#111318]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Score</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={editForm.roarkScore}
+                          onChange={(e) => setEditForm({ ...editForm, roarkScore: e.target.value })}
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 font-mono text-xs text-[#111318]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Carrier</span>
+                        <input
+                          value={editForm.insuranceCarrier}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, insuranceCarrier: e.target.value })
+                          }
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                        />
+                      </label>
+                    </div>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                      <span>Roof &amp; Claim Summary</span>
+                      <input
+                        value={editForm.roofSummary}
+                        onChange={(e) => setEditForm({ ...editForm, roofSummary: e.target.value })}
+                        className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                      />
+                    </label>
+                    <div className="flex justify-end gap-2 pt-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setLeadModalPanel('overview')}
+                        disabled={modalBusy}
                       >
-                        {st}
-                      </button>
-                    ))}
+                        Cancel
+                      </Button>
+                      <Button size="sm" type="submit" disabled={modalBusy}>
+                        Save Lead
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                {leadModalPanel === 'book' && onConvertToBooking && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setModalBusy(true);
+                      try {
+                        await onConvertToBooking(selectedLead.id, {
+                          date: bookingForm.date,
+                          timeSlot: bookingForm.timeSlot,
+                          inspectorName: bookingForm.inspectorName,
+                          inspectionType: bookingForm.inspectionType,
+                          notes: bookingForm.notes,
+                        });
+                        setLeadModalPanel('overview');
+                        setSelectedLeadId(null);
+                      } finally {
+                        setModalBusy(false);
+                      }
+                    }}
+                    className="rounded-2xl border border-[#EAECEF] bg-[#FAFBFD] p-4 space-y-3"
+                  >
+                    <p className="text-xs font-semibold text-[#111318]">
+                      Convert Opportunity to Field Inspection
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Inspection Date</span>
+                        <input
+                          type="date"
+                          required
+                          value={bookingForm.date}
+                          onChange={(e) => setBookingForm({ ...bookingForm, date: e.target.value })}
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 font-mono text-xs text-[#111318]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Time Window</span>
+                        <input
+                          required
+                          value={bookingForm.timeSlot}
+                          onChange={(e) =>
+                            setBookingForm({ ...bookingForm, timeSlot: e.target.value })
+                          }
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Inspector</span>
+                        {team.length > 0 ? (
+                          <select
+                            value={bookingForm.inspectorName}
+                            onChange={(e) =>
+                              setBookingForm({ ...bookingForm, inspectorName: e.target.value })
+                            }
+                            className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                          >
+                            {team.map((m) => (
+                              <option key={m.id} value={m.name}>
+                                {m.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            value={bookingForm.inspectorName}
+                            onChange={(e) =>
+                              setBookingForm({ ...bookingForm, inspectorName: e.target.value })
+                            }
+                            className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                          />
+                        )}
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Inspection Type</span>
+                        <select
+                          value={bookingForm.inspectionType}
+                          onChange={(e) =>
+                            setBookingForm({
+                              ...bookingForm,
+                              inspectionType: e.target.value as BookingRecord['inspectionType'],
+                            })
+                          }
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                        >
+                          {INSPECTION_TYPES.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <div className="flex justify-end gap-2 pt-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setLeadModalPanel('overview')}
+                        disabled={modalBusy}
+                      >
+                        Cancel
+                      </Button>
+                      <Button size="sm" type="submit" disabled={modalBusy}>
+                        Confirm Inspection
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#EEF1F6]">
+                  <div className="flex items-center gap-2">
+                    {onUpdateLead && (
+                      <Button
+                        size="sm"
+                        variant={leadModalPanel === 'edit' ? 'primary' : 'secondary'}
+                        onClick={() =>
+                          setLeadModalPanel((prev) => (prev === 'edit' ? 'overview' : 'edit'))
+                        }
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit Lead
+                      </Button>
+                    )}
+                    {onConvertToBooking && (
+                      <Button
+                        size="sm"
+                        variant={leadModalPanel === 'book' ? 'primary' : 'secondary'}
+                        onClick={() =>
+                          setLeadModalPanel((prev) => (prev === 'book' ? 'overview' : 'book'))
+                        }
+                      >
+                        <CalendarPlus className="h-3.5 w-3.5" />
+                        Book Inspection
+                      </Button>
+                    )}
                   </div>
+
+                  {onDeleteLead && (
+                    confirmDeleteLead ? (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setConfirmDeleteLead(false)}
+                          disabled={modalBusy}
+                        >
+                          Keep
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={modalBusy}
+                          onClick={async () => {
+                            setModalBusy(true);
+                            try {
+                              await onDeleteLead(selectedLead.id);
+                              setSelectedLeadId(null);
+                              setConfirmDeleteLead(false);
+                            } finally {
+                              setModalBusy(false);
+                            }
+                          }}
+                        >
+                          Confirm Delete
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setConfirmDeleteLead(true)}
+                        className="text-[#DC2626] hover:bg-[#FEF2F2]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </Button>
+                    )
+                  )}
                 </div>
               </div>
             </>

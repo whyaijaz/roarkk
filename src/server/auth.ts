@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AuthProvider, AuthUser } from '../utils/auth.ts';
 
 export interface StoredAuthUser extends AuthUser {
@@ -10,15 +12,39 @@ export interface StoredAuthUser extends AuthUser {
 
 export interface SessionTokenPayload {
   sub: string;
+  workspaceId: string;
   email: string;
   jti: string;
   exp: number;
 }
 
+export const AUTH_SESSION_COOKIE_NAME = 'roark_auth_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
-const SESSION_SECRET =
-  process.env['ROARK_AUTH_SECRET']?.trim() || crypto.randomBytes(32).toString('hex');
+const AUTH_KEY_PATH = path.resolve(process.cwd(), '.roark-auth.key');
 
+function resolveSessionSecret(): string {
+  const fromEnv =
+    process.env['ROARK_AUTH_SECRET']?.trim() ||
+    process.env['SUPABASE_SERVICE_ROLE_KEY']?.trim();
+  if (fromEnv) return fromEnv;
+
+  try {
+    const existing = fs.readFileSync(AUTH_KEY_PATH, 'utf8').trim();
+    if (existing.length >= 32) return existing;
+  } catch {
+    // Key file not created yet
+  }
+
+  const generated = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.writeFileSync(AUTH_KEY_PATH, generated, { mode: 0o600 });
+  } catch {
+    // Fallback to in-memory secret if filesystem is read-only
+  }
+  return generated;
+}
+
+const SESSION_SECRET = resolveSessionSecret();
 const revokedTokens = new Map<string, number>();
 
 function pruneRevokedTokens(now: number) {
@@ -57,6 +83,7 @@ function signData(encodedPayload: string): string {
 export function issueBearerToken(user: AuthUser): string {
   const payload: SessionTokenPayload = {
     sub: user.id,
+    workspaceId: user.workspaceId || 'ws-default',
     email: user.email,
     jti: crypto.randomUUID(),
     exp: Date.now() + SESSION_TTL_MS,
@@ -66,14 +93,14 @@ export function issueBearerToken(user: AuthUser): string {
   return `${encodedPayload}.${signature}`;
 }
 
-export function verifyBearerToken(authHeader?: string): SessionTokenPayload | null {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice('Bearer '.length).trim();
-  const dotIndex = token.indexOf('.');
+export function verifyRawToken(token?: string): SessionTokenPayload | null {
+  if (!token) return null;
+  const trimmed = token.trim();
+  const dotIndex = trimmed.indexOf('.');
   if (dotIndex <= 0) return null;
 
-  const encodedPayload = token.slice(0, dotIndex);
-  const providedSig = token.slice(dotIndex + 1);
+  const encodedPayload = trimmed.slice(0, dotIndex);
+  const providedSig = trimmed.slice(dotIndex + 1);
   if (!encodedPayload || !providedSig) return null;
 
   const expectedSig = signData(encodedPayload);
@@ -94,10 +121,18 @@ export function verifyBearerToken(authHeader?: string): SessionTokenPayload | nu
     if (revokedTokens.has(parsed.jti)) {
       return null;
     }
+    if (!parsed.workspaceId) {
+      parsed.workspaceId = 'ws-default';
+    }
     return parsed;
   } catch {
     return null;
   }
+}
+
+export function verifyBearerToken(authHeader?: string): SessionTokenPayload | null {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  return verifyRawToken(authHeader.slice('Bearer '.length));
 }
 
 export function revokeSessionToken(payload: SessionTokenPayload): void {
@@ -108,6 +143,7 @@ export function revokeSessionToken(payload: SessionTokenPayload): void {
 export function toPublicAuthUser(user: StoredAuthUser): AuthUser {
   return {
     id: user.id,
+    workspaceId: user.workspaceId || 'ws-default',
     name: user.name,
     email: user.email,
     companyName: user.companyName,

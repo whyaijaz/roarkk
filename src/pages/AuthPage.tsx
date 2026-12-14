@@ -89,6 +89,9 @@ export function AuthPage({
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginErrors, setLoginErrors] = useState<LoginValidationErrors>({});
   const [showForgotHelp, setShowForgotHelp] = useState(false);
+  const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [recoverySending, setRecoverySending] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
 
   // Signup form state
   const [signupName, setSignupName] = useState('');
@@ -165,7 +168,29 @@ export function AuthPage({
     setLoginErrors({});
     setSignupErrors({});
     setShowForgotHelp(false);
+    setRecoveryNotice(null);
     onModeChange(next);
+  }
+
+  async function handlePasswordResetRequest() {
+    const candidate = normalizeEmail(recoveryEmail || loginEmail);
+    setRecoveryNotice(null);
+    setServerError(null);
+    if (!candidate || !candidate.includes('@')) {
+      setServerError('Enter your work email address to send a recovery link.');
+      return;
+    }
+    setRecoverySending(true);
+    try {
+      const res = await roarkApi.forgotPassword(candidate);
+      setRecoveryNotice(res.message);
+    } catch (err) {
+      setServerError(
+        err instanceof Error ? err.message : 'Unable to send password recovery link.',
+      );
+    } finally {
+      setRecoverySending(false);
+    }
   }
 
   async function handleGoogleAuth() {
@@ -511,7 +536,12 @@ export function AuthPage({
                   </label>
                   <button
                     type="button"
-                    onClick={() => setShowForgotHelp((prev) => !prev)}
+                    aria-expanded={showForgotHelp}
+                    onClick={() => {
+                      setRecoveryEmail((prev) => prev || loginEmail);
+                      setRecoveryNotice(null);
+                      setShowForgotHelp((prev) => !prev);
+                    }}
                     className="text-[12px] font-medium text-[#334155] hover:text-[#0F1115] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     Forgot password?
@@ -520,16 +550,31 @@ export function AuthPage({
               </div>
 
               {showForgotHelp && (
-                <div className="rounded-[11px] border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-[11.5px] leading-relaxed text-[#475569]">
-                  Sign in with Google using your company email, or{' '}
-                  <button
-                    type="button"
-                    onClick={() => switchMode('signup')}
-                    className="font-semibold text-[#0F1115] underline underline-offset-2 cursor-pointer"
-                  >
-                    create a new account
-                  </button>
-                  .
+                <div className="rounded-[12px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2.5 text-[12px] text-[#475569]">
+                  <p className="text-[11.5px] leading-snug text-[#475569]">
+                    Enter your workspace email to receive a password reset link, or continue with Google below.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="email"
+                      aria-label="Recovery email"
+                      value={recoveryEmail}
+                      onChange={(e) => setRecoveryEmail(e.target.value)}
+                      placeholder="you@company.com"
+                      className="h-9 flex-1 min-w-0 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#0F1115] focus:outline-none focus:border-[#0F1115]"
+                    />
+                    <button
+                      type="button"
+                      disabled={recoverySending}
+                      onClick={handlePasswordResetRequest}
+                      className="h-9 rounded-lg bg-[#111318] px-3 text-xs font-semibold text-white hover:bg-[#232730] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {recoverySending ? 'Sending...' : 'Send Link'}
+                    </button>
+                  </div>
+                  {recoveryNotice && (
+                    <p className="text-[11.5px] font-medium text-[#15803D]">{recoveryNotice}</p>
+                  )}
                 </div>
               )}
 

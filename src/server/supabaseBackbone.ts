@@ -192,6 +192,7 @@ export async function fetchSupabaseOperatorProfile(userId: string): Promise<Auth
     if (error || !data) return null;
     return {
       id: String(data.id),
+      workspaceId: String(data.workspace_id || `ws-${String(data.id).replace(/-/g, '')}`),
       name: String(data.full_name),
       email: String(data.email),
       companyName: String(data.company_name),
@@ -205,6 +206,7 @@ export async function fetchSupabaseOperatorProfile(userId: string): Promise<Auth
 }
 
 export async function syncSupabaseAuthSignup(input: {
+  workspaceId: string;
   email: string;
   password: string;
   name: string;
@@ -221,6 +223,7 @@ export async function syncSupabaseAuthSignup(input: {
       password: input.password,
       email_confirm: true,
       user_metadata: {
+        workspace_id: input.workspaceId,
         full_name: input.name,
         company_name: input.companyName,
         role_title: input.roleTitle,
@@ -236,6 +239,7 @@ export async function syncSupabaseAuthSignup(input: {
     if (data.user) {
       await upsertSupabaseOperatorProfile({
         id: data.user.id,
+        workspaceId: input.workspaceId,
         email: input.email,
         fullName: input.name,
         companyName: input.companyName,
@@ -253,6 +257,7 @@ export async function syncSupabaseAuthSignup(input: {
         password: input.password,
         options: {
           data: {
+            workspace_id: input.workspaceId,
             full_name: input.name,
             company_name: input.companyName,
             role_title: input.roleTitle,
@@ -269,6 +274,7 @@ export async function syncSupabaseAuthSignup(input: {
       if (data.user) {
         await upsertSupabaseOperatorProfile({
           id: data.user.id,
+          workspaceId: input.workspaceId,
           email: input.email,
           fullName: input.name,
           companyName: input.companyName,
@@ -288,6 +294,7 @@ export async function verifySupabasePasswordSignIn(
   password: string,
 ): Promise<{
   id: string;
+  workspaceId: string;
   email: string;
   name?: string;
   companyName?: string;
@@ -301,8 +308,14 @@ export async function verifySupabasePasswordSignIn(
     if (error || !data.user) return null;
     const meta = (data.user.user_metadata ?? {}) as Record<string, unknown>;
     const profile = await fetchSupabaseOperatorProfile(data.user.id);
+    const workspaceId =
+      profile?.workspaceId ||
+      (typeof meta['workspace_id'] === 'string' && meta['workspace_id']
+        ? meta['workspace_id']
+        : `ws-${data.user.id.replace(/-/g, '')}`);
     return {
       id: data.user.id,
+      workspaceId,
       email: data.user.email ?? email,
       name: profile?.name || (typeof meta['full_name'] === 'string' ? meta['full_name'] : undefined),
       companyName:
@@ -320,6 +333,21 @@ export async function verifySupabasePasswordSignIn(
   }
 }
 
+export async function requestSupabasePasswordReset(
+  email: string,
+  redirectTo: string,
+): Promise<{ sent: boolean; error?: string }> {
+  const anon = getSupabaseAnonClient();
+  if (!anon) {
+    return { sent: false, error: 'Supabase Auth is not configured in this environment.' };
+  }
+  const { error } = await anon.auth.resetPasswordForEmail(email, { redirectTo });
+  if (error) {
+    return { sent: false, error: error.message };
+  }
+  return { sent: true };
+}
+
 export async function updateSupabaseAuthPassword(
   userId: string,
   newPassword: string,
@@ -335,6 +363,7 @@ export async function updateSupabaseAuthPassword(
 
 export async function upsertSupabaseOperatorProfile(profile: {
   id: string;
+  workspaceId: string;
   email: string;
   fullName: string;
   companyName: string;
@@ -346,8 +375,19 @@ export async function upsertSupabaseOperatorProfile(profile: {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return;
   try {
+    await supabase.from('workspaces').upsert({
+      id: profile.workspaceId,
+      name: profile.companyName,
+      owner_user_id: profile.id,
+    });
+    await supabase.from('workspace_members').upsert({
+      workspace_id: profile.workspaceId,
+      user_id: profile.id,
+      role: 'owner',
+    });
     await supabase.from('operator_profiles').upsert({
       id: profile.id,
+      workspace_id: profile.workspaceId,
       email: profile.email,
       full_name: profile.fullName,
       company_name: profile.companyName,
@@ -409,169 +449,215 @@ export async function exchangeSupabaseGoogleCodeWithPkce(
   };
 }
 
-export async function seedSupabaseIfEmpty(state: RoarkDatabaseState): Promise<void> {
+export async function seedSupabaseWorkspace(
+  workspaceId: string,
+  state: RoarkDatabaseState,
+): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return;
 
   try {
-    const { data: existing } = await supabase.from('leads').select('id').limit(1);
-    if (existing && existing.length > 0) return;
+    await supabase.from('workspaces').upsert({
+      id: workspaceId,
+      name: state.profile.companyName || 'Roark Workspace',
+    });
 
     await Promise.all([
-      supabase.from('leads').upsert(
-        state.leads.map((l) => ({
-          id: l.id,
-          name: l.name,
-          phone: l.phone,
-          email: l.email,
-          address: l.address,
-          city: l.city,
-          job_value: l.jobValue,
-          roark_score: l.roarkScore,
-          stage: l.stage,
-          source: l.source,
-          roof_summary: l.roofSummary,
-          insurance_carrier: l.insuranceCarrier,
-          speed_to_lead_seconds: l.speedToLeadSeconds,
-          assigned_rep: l.assignedRep,
-          avatar_color: l.avatarColor,
-          last_touch: l.lastTouch,
-          embedding: buildDeterministicEmbedding(
-            `${l.name} ${l.city} ${l.source} ${l.insuranceCarrier} ${l.roofSummary} ${l.stage}`,
-          ),
-          created_at: l.createdAt,
-        })),
-      ),
-      supabase.from('clients').upsert(
-        state.clients.map((c) => ({
-          id: c.id,
-          name: c.name,
-          property_address: c.propertyAddress,
-          city: c.city,
-          phone: c.phone,
-          email: c.email,
-          roof_type: c.roofType,
-          roof_age_years: c.roofAgeYears,
-          square_footage: c.squareFootage,
-          lifetime_value: c.lifetimeValue,
-          claim_status: c.claimStatus,
-          carrier: c.carrier,
-          last_service_date: c.lastServiceDate,
-        })),
-      ),
-      supabase.from('bookings').upsert(
-        state.bookings.map((b) => ({
-          id: b.id,
-          lead_id: b.leadId ?? null,
-          homeowner_name: b.homeownerName,
-          address: b.address,
-          city: b.city,
-          date: b.date,
-          time_slot: b.timeSlot,
-          inspector_name: b.inspectorName,
-          inspection_type: b.inspectionType,
-          estimated_value: b.estimatedValue,
-          status: b.status,
-          notes: b.notes,
-        })),
-      ),
-      supabase.from('revenue_ledger').upsert(
-        state.ledger.map((r) => ({
-          id: r.id,
-          lead_id: r.leadId ?? null,
-          lead_name: r.leadName,
-          city: r.city,
-          original_status: r.originalStatus,
-          ai_call_date: r.aiCallDate,
-          booked_date: r.bookedDate,
-          job_value: r.jobValue,
-          roark_fee: r.roarkFee,
-          status: r.status,
-          lead_source: r.leadSource,
-          roof_notes: r.roofNotes,
-          is_featured_roi: Boolean(r.isFeaturedRoi),
-        })),
-      ),
-      supabase.from('unibox_threads').upsert(
-        state.threads.map((t) => ({
-          id: t.id,
-          lead_name: t.leadName,
-          address: t.address,
-          city: t.city,
-          stage: t.stage,
-          roark_score: t.roarkScore,
-          job_value: t.jobValue,
-          channel: t.channel,
-          unread: t.unread,
-          ai_summary: t.aiSummary,
-          updated_at: t.updatedAt,
-          messages: t.messages,
-        })),
-      ),
-      supabase.from('activity_events').upsert(
-        state.activities.map((a) => ({
-          id: a.id,
-          message: a.message,
-          city: a.city,
-          category: a.category,
-          timestamp_label: a.timestampLabel,
-          created_at: a.createdAt,
-          value_delta: a.valueDelta ?? null,
-        })),
-      ),
-      supabase.from('daily_metrics').upsert(
-        state.dailyMetrics.map((d) => ({
-          date: d.date,
-          day: d.day,
-          current_month: d.currentMonth,
-          last_month: d.lastMonth,
-          leads_handled: d.leadsHandled,
-          inspections_booked: d.inspectionsBooked,
-        })),
-      ),
-      supabase.from('team_members').upsert(
-        state.team.map((m) => ({
-          id: m.id,
-          name: m.name,
-          email: m.email,
-          role: m.role,
-          territory: m.territory,
-          active_jobs: m.activeJobs,
-          close_rate: m.closeRate,
-          status: m.status,
-        })),
-      ),
-      supabase.from('integrations').upsert(
-        state.integrations.map((i) => ({
-          id: i.id,
-          name: i.name,
-          category: i.category,
-          description: i.description,
-          connected: i.connected,
-          last_sync: i.lastSync,
-          synced_records: i.syncedRecords,
-          webhook_url: i.webhookUrl,
-        })),
-      ),
+      state.leads.length > 0
+        ? supabase.from('leads').upsert(
+            state.leads.map((l) => ({
+              id: l.id,
+              workspace_id: workspaceId,
+              name: l.name,
+              phone: l.phone,
+              email: l.email,
+              address: l.address,
+              city: l.city,
+              job_value: l.jobValue,
+              roark_score: l.roarkScore,
+              stage: l.stage,
+              source: l.source,
+              roof_summary: l.roofSummary,
+              insurance_carrier: l.insuranceCarrier,
+              speed_to_lead_seconds: l.speedToLeadSeconds,
+              assigned_rep: l.assignedRep,
+              avatar_color: l.avatarColor,
+              last_touch: l.lastTouch,
+              embedding: buildDeterministicEmbedding(
+                `${l.name} ${l.city} ${l.source} ${l.insuranceCarrier} ${l.roofSummary} ${l.stage}`,
+              ),
+              created_at: l.createdAt,
+            })),
+          )
+        : Promise.resolve(),
+      state.clients.length > 0
+        ? supabase.from('clients').upsert(
+            state.clients.map((c) => ({
+              id: c.id,
+              workspace_id: workspaceId,
+              name: c.name,
+              property_address: c.propertyAddress,
+              city: c.city,
+              phone: c.phone,
+              email: c.email,
+              roof_type: c.roofType,
+              roof_age_years: c.roofAgeYears,
+              square_footage: c.squareFootage,
+              lifetime_value: c.lifetimeValue,
+              claim_status: c.claimStatus,
+              carrier: c.carrier,
+              last_service_date: c.lastServiceDate,
+            })),
+          )
+        : Promise.resolve(),
+      state.bookings.length > 0
+        ? supabase.from('bookings').upsert(
+            state.bookings.map((b) => ({
+              id: b.id,
+              workspace_id: workspaceId,
+              lead_id: b.leadId ?? null,
+              homeowner_name: b.homeownerName,
+              address: b.address,
+              city: b.city,
+              date: b.date,
+              time_slot: b.timeSlot,
+              inspector_name: b.inspectorName,
+              inspection_type: b.inspectionType,
+              estimated_value: b.estimatedValue,
+              status: b.status,
+              notes: b.notes,
+            })),
+          )
+        : Promise.resolve(),
+      state.ledger.length > 0
+        ? supabase.from('revenue_ledger').upsert(
+            state.ledger.map((r) => ({
+              id: r.id,
+              workspace_id: workspaceId,
+              lead_id: r.leadId ?? null,
+              lead_name: r.leadName,
+              city: r.city,
+              original_status: r.originalStatus,
+              ai_call_date: r.aiCallDate,
+              booked_date: r.bookedDate,
+              job_value: r.jobValue,
+              roark_fee: r.roarkFee,
+              status: r.status,
+              lead_source: r.leadSource,
+              roof_notes: r.roofNotes,
+              is_featured_roi: Boolean(r.isFeaturedRoi),
+            })),
+          )
+        : Promise.resolve(),
+      state.threads.length > 0
+        ? supabase.from('unibox_threads').upsert(
+            state.threads.map((t) => ({
+              id: t.id,
+              workspace_id: workspaceId,
+              lead_name: t.leadName,
+              address: t.address,
+              city: t.city,
+              stage: t.stage,
+              roark_score: t.roarkScore,
+              job_value: t.jobValue,
+              channel: t.channel,
+              unread: t.unread,
+              ai_summary: t.aiSummary,
+              updated_at: t.updatedAt,
+              messages: t.messages,
+            })),
+          )
+        : Promise.resolve(),
+      state.activities.length > 0
+        ? supabase.from('activity_events').upsert(
+            state.activities.map((a) => ({
+              id: a.id,
+              workspace_id: workspaceId,
+              message: a.message,
+              city: a.city,
+              category: a.category,
+              timestamp_label: a.timestampLabel,
+              created_at: a.createdAt,
+              value_delta: a.valueDelta ?? null,
+            })),
+          )
+        : Promise.resolve(),
+      state.dailyMetrics.length > 0
+        ? supabase.from('daily_metrics').upsert(
+            state.dailyMetrics.map((d) => ({
+              workspace_id: workspaceId,
+              date: d.date,
+              day: d.day,
+              current_month: d.currentMonth,
+              last_month: d.lastMonth,
+              leads_handled: d.leadsHandled,
+              inspections_booked: d.inspectionsBooked,
+            })),
+          )
+        : Promise.resolve(),
+      state.team.length > 0
+        ? supabase.from('team_members').upsert(
+            state.team.map((m) => ({
+              id: m.id,
+              workspace_id: workspaceId,
+              name: m.name,
+              email: m.email,
+              role: m.role,
+              territory: m.territory,
+              active_jobs: m.activeJobs,
+              close_rate: m.closeRate,
+              status: m.status,
+            })),
+          )
+        : Promise.resolve(),
+      state.integrations.length > 0
+        ? supabase.from('integrations').upsert(
+            state.integrations.map((i) => ({
+              id: i.id,
+              workspace_id: workspaceId,
+              name: i.name,
+              category: i.category,
+              description: i.description,
+              connected: i.connected,
+              last_sync: i.lastSync,
+              synced_records: i.syncedRecords,
+              webhook_url: i.webhookUrl,
+            })),
+          )
+        : Promise.resolve(),
       supabase.from('workspace_settings').upsert({
-        id: 'default',
+        id: workspaceId,
+        workspace_id: workspaceId,
         profile: state.profile,
         billing: state.billing,
         updated_at: new Date().toISOString(),
       }),
     ]);
   } catch (err) {
-    console.warn('Supabase auto-seed warning:', err);
+    console.warn('Supabase workspace seed warning:', err);
   }
 }
 
 export async function fetchSupabaseState(
+  workspaceId: string,
   fallbackSeed: RoarkDatabaseState,
 ): Promise<RoarkDatabaseState | null> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return null;
 
-  await seedSupabaseIfEmpty(fallbackSeed);
+  const { data: settingsCheck, error: settingsCheckError } = await supabase
+    .from('workspace_settings')
+    .select('id')
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+
+  if (settingsCheckError) {
+    return null;
+  }
+
+  if (!settingsCheck) {
+    await seedSupabaseWorkspace(workspaceId, fallbackSeed);
+  }
 
   const [
     leadsRes,
@@ -585,22 +671,59 @@ export async function fetchSupabaseState(
     integrationsRes,
     settingsRes,
   ] = await Promise.all([
-    supabase.from('leads').select('*').order('created_at', { ascending: false }),
-    supabase.from('clients').select('*'),
-    supabase.from('bookings').select('*').order('date', { ascending: true }),
-    supabase.from('revenue_ledger').select('*').order('booked_date', { ascending: false }),
-    supabase.from('unibox_threads').select('*'),
-    supabase.from('activity_events').select('*').order('created_at', { ascending: false }).limit(25),
-    supabase.from('daily_metrics').select('*').order('date', { ascending: true }),
-    supabase.from('team_members').select('*'),
-    supabase.from('integrations').select('*'),
-    supabase.from('workspace_settings').select('*').eq('id', 'default').maybeSingle(),
+    supabase
+      .from('leads')
+      .select('*')
+      .eq('workspace_id', workspaceId)
+      .order('created_at', { ascending: false }),
+    supabase.from('clients').select('*').eq('workspace_id', workspaceId),
+    supabase
+      .from('bookings')
+      .select('*')
+      .eq('workspace_id', workspaceId)
+      .order('date', { ascending: true }),
+    supabase
+      .from('revenue_ledger')
+      .select('*')
+      .eq('workspace_id', workspaceId)
+      .order('booked_date', { ascending: false }),
+    supabase.from('unibox_threads').select('*').eq('workspace_id', workspaceId),
+    supabase
+      .from('activity_events')
+      .select('*')
+      .eq('workspace_id', workspaceId)
+      .order('created_at', { ascending: false })
+      .limit(25),
+    supabase
+      .from('daily_metrics')
+      .select('*')
+      .eq('workspace_id', workspaceId)
+      .order('date', { ascending: true }),
+    supabase.from('team_members').select('*').eq('workspace_id', workspaceId),
+    supabase.from('integrations').select('*').eq('workspace_id', workspaceId),
+    supabase
+      .from('workspace_settings')
+      .select('*')
+      .eq('workspace_id', workspaceId)
+      .maybeSingle(),
   ]);
 
-  if (leadsRes.error || !leadsRes.data) return null;
+  if (
+    leadsRes.error ||
+    !leadsRes.data ||
+    clientsRes.error ||
+    bookingsRes.error ||
+    ledgerRes.error ||
+    threadsRes.error ||
+    settingsRes.error
+  ) {
+    return null;
+  }
 
   return {
+    workspaceId,
     storageMode: 'supabase',
+    isSeededSample: fallbackSeed.isSeededSample,
     leads: leadsRes.data.map((r: Record<string, unknown>) => ({
       id: String(r.id),
       name: String(r.name),
@@ -615,7 +738,7 @@ export async function fetchSupabaseState(
       roofSummary: String(r.roof_summary ?? ''),
       insuranceCarrier: String(r.insurance_carrier ?? ''),
       speedToLeadSeconds: Number(r.speed_to_lead_seconds ?? 12),
-      assignedRep: String(r.assigned_rep ?? 'Derek Cole'),
+      assignedRep: String(r.assigned_rep ?? 'Operator'),
       avatarColor: String(r.avatar_color ?? '#3B82F6'),
       lastTouch: String(r.last_touch ?? 'Just now'),
       createdAt: String(r.created_at ?? new Date().toISOString()),
@@ -720,7 +843,7 @@ export async function fetchSupabaseState(
   };
 }
 
-export async function syncLeadToSupabase(lead: Lead): Promise<void> {
+export async function syncLeadToSupabase(workspaceId: string, lead: Lead): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return;
   try {
@@ -728,6 +851,7 @@ export async function syncLeadToSupabase(lead: Lead): Promise<void> {
     const embedding = await generateEmbedding768(text);
     await supabase.from('leads').upsert({
       id: lead.id,
+      workspace_id: workspaceId,
       name: lead.name,
       phone: lead.phone,
       email: lead.email,
@@ -747,6 +871,7 @@ export async function syncLeadToSupabase(lead: Lead): Promise<void> {
       created_at: lead.createdAt,
     });
     await supabase.from('lead_knowledge_chunks').insert({
+      workspace_id: workspaceId,
       lead_id: lead.id,
       chunk_type: 'roof_summary',
       content: text,
@@ -758,12 +883,26 @@ export async function syncLeadToSupabase(lead: Lead): Promise<void> {
   }
 }
 
-export async function syncClientToSupabase(client: ClientRecord): Promise<void> {
+export async function deleteLeadFromSupabase(workspaceId: string, leadId: string): Promise<void> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) return;
+  try {
+    await supabase.from('leads').delete().eq('workspace_id', workspaceId).eq('id', leadId);
+  } catch (err) {
+    console.warn('Supabase deleteLead warning:', err);
+  }
+}
+
+export async function syncClientToSupabase(
+  workspaceId: string,
+  client: ClientRecord,
+): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return;
   try {
     await supabase.from('clients').upsert({
       id: client.id,
+      workspace_id: workspaceId,
       name: client.name,
       property_address: client.propertyAddress,
       city: client.city,
@@ -782,13 +921,30 @@ export async function syncClientToSupabase(client: ClientRecord): Promise<void> 
   }
 }
 
-export async function syncBookingsToSupabase(bookings: BookingRecord[]): Promise<void> {
+export async function deleteClientFromSupabase(
+  workspaceId: string,
+  clientId: string,
+): Promise<void> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) return;
+  try {
+    await supabase.from('clients').delete().eq('workspace_id', workspaceId).eq('id', clientId);
+  } catch (err) {
+    console.warn('Supabase deleteClient warning:', err);
+  }
+}
+
+export async function syncBookingsToSupabase(
+  workspaceId: string,
+  bookings: BookingRecord[],
+): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (!supabase || bookings.length === 0) return;
   try {
     await supabase.from('bookings').upsert(
       bookings.map((b) => ({
         id: b.id,
+        workspace_id: workspaceId,
         lead_id: b.leadId ?? null,
         homeowner_name: b.homeownerName,
         address: b.address,
@@ -807,12 +963,29 @@ export async function syncBookingsToSupabase(bookings: BookingRecord[]): Promise
   }
 }
 
-export async function syncLedgerRowToSupabase(row: RevenueLedgerRow): Promise<void> {
+export async function deleteBookingFromSupabase(
+  workspaceId: string,
+  bookingId: string,
+): Promise<void> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) return;
+  try {
+    await supabase.from('bookings').delete().eq('workspace_id', workspaceId).eq('id', bookingId);
+  } catch (err) {
+    console.warn('Supabase deleteBooking warning:', err);
+  }
+}
+
+export async function syncLedgerRowToSupabase(
+  workspaceId: string,
+  row: RevenueLedgerRow,
+): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return;
   try {
     await supabase.from('revenue_ledger').upsert({
       id: row.id,
+      workspace_id: workspaceId,
       lead_id: row.leadId ?? null,
       lead_name: row.leadName,
       city: row.city,
@@ -831,12 +1004,29 @@ export async function syncLedgerRowToSupabase(row: RevenueLedgerRow): Promise<vo
   }
 }
 
-export async function syncThreadToSupabase(thread: UniboxThread): Promise<void> {
+export async function deleteLedgerRowFromSupabase(
+  workspaceId: string,
+  rowId: string,
+): Promise<void> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) return;
+  try {
+    await supabase.from('revenue_ledger').delete().eq('workspace_id', workspaceId).eq('id', rowId);
+  } catch (err) {
+    console.warn('Supabase deleteLedgerRow warning:', err);
+  }
+}
+
+export async function syncThreadToSupabase(
+  workspaceId: string,
+  thread: UniboxThread,
+): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return;
   try {
     await supabase.from('unibox_threads').upsert({
       id: thread.id,
+      workspace_id: workspaceId,
       lead_name: thread.leadName,
       address: thread.address,
       city: thread.city,
@@ -854,12 +1044,16 @@ export async function syncThreadToSupabase(thread: UniboxThread): Promise<void> 
   }
 }
 
-export async function syncActivityToSupabase(event: ActivityEvent): Promise<void> {
+export async function syncActivityToSupabase(
+  workspaceId: string,
+  event: ActivityEvent,
+): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return;
   try {
     await supabase.from('activity_events').upsert({
       id: event.id,
+      workspace_id: workspaceId,
       message: event.message,
       city: event.city,
       category: event.category,
@@ -872,11 +1066,15 @@ export async function syncActivityToSupabase(event: ActivityEvent): Promise<void
   }
 }
 
-export async function syncDailyMetricToSupabase(metric: DailyRevenuePoint): Promise<void> {
+export async function syncDailyMetricToSupabase(
+  workspaceId: string,
+  metric: DailyRevenuePoint,
+): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return;
   try {
     await supabase.from('daily_metrics').upsert({
+      workspace_id: workspaceId,
       date: metric.date,
       day: metric.day,
       current_month: metric.currentMonth,
@@ -889,12 +1087,16 @@ export async function syncDailyMetricToSupabase(metric: DailyRevenuePoint): Prom
   }
 }
 
-export async function syncTeamMemberToSupabase(member: TeamMember): Promise<void> {
+export async function syncTeamMemberToSupabase(
+  workspaceId: string,
+  member: TeamMember,
+): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return;
   try {
     await supabase.from('team_members').upsert({
       id: member.id,
+      workspace_id: workspaceId,
       name: member.name,
       email: member.email,
       role: member.role,
@@ -908,22 +1110,33 @@ export async function syncTeamMemberToSupabase(member: TeamMember): Promise<void
   }
 }
 
-export async function deleteTeamMemberFromSupabase(memberId: string): Promise<void> {
+export async function deleteTeamMemberFromSupabase(
+  workspaceId: string,
+  memberId: string,
+): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return;
   try {
-    await supabase.from('team_members').delete().eq('id', memberId);
+    await supabase
+      .from('team_members')
+      .delete()
+      .eq('workspace_id', workspaceId)
+      .eq('id', memberId);
   } catch (err) {
     console.warn('Supabase deleteTeamMember warning:', err);
   }
 }
 
-export async function syncIntegrationToSupabase(item: IntegrationItem): Promise<void> {
+export async function syncIntegrationToSupabase(
+  workspaceId: string,
+  item: IntegrationItem,
+): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return;
   try {
     await supabase.from('integrations').upsert({
       id: item.id,
+      workspace_id: workspaceId,
       name: item.name,
       category: item.category,
       description: item.description,
@@ -938,14 +1151,20 @@ export async function syncIntegrationToSupabase(item: IntegrationItem): Promise<
 }
 
 export async function syncWorkspaceSettingsToSupabase(
+  workspaceId: string,
   profile: UserProfile,
   billing: BillingState,
 ): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return;
   try {
+    await supabase.from('workspaces').upsert({
+      id: workspaceId,
+      name: profile.companyName || 'Roark Workspace',
+    });
     await supabase.from('workspace_settings').upsert({
-      id: 'default',
+      id: workspaceId,
+      workspace_id: workspaceId,
       profile,
       billing,
       updated_at: new Date().toISOString(),
@@ -957,6 +1176,7 @@ export async function syncWorkspaceSettingsToSupabase(
 
 // Supabase Storage: roof-documents bucket + public.roof_documents metadata table
 export async function uploadRoofDocumentToSupabase(input: {
+  workspaceId: string;
   id: string;
   fileName: string;
   mimeType: string;
@@ -971,10 +1191,10 @@ export async function uploadRoofDocumentToSupabase(input: {
   if (!supabase) return null;
 
   const folder = input.clientId
-    ? `clients/${input.clientId}`
+    ? `${input.workspaceId}/clients/${input.clientId}`
     : input.bookingId
-      ? `bookings/${input.bookingId}`
-      : 'workspace';
+      ? `${input.workspaceId}/bookings/${input.bookingId}`
+      : `${input.workspaceId}/workspace`;
   const storagePath = `${folder}/${input.id}-${input.fileName}`;
 
   const { error: uploadErr } = await supabase.storage
@@ -1005,6 +1225,7 @@ export async function uploadRoofDocumentToSupabase(input: {
 
   const { error: metaErr } = await supabase.from('roof_documents').insert({
     id: record.id,
+    workspace_id: input.workspaceId,
     client_id: record.clientId ?? null,
     booking_id: record.bookingId ?? null,
     lead_id: record.leadId ?? null,
@@ -1026,17 +1247,21 @@ export async function uploadRoofDocumentToSupabase(input: {
   return record;
 }
 
-export async function listRoofDocumentsFromSupabase(filter?: {
-  clientId?: string;
-  bookingId?: string;
-  leadId?: string;
-}): Promise<RoofDocumentRecord[] | null> {
+export async function listRoofDocumentsFromSupabase(
+  workspaceId: string,
+  filter?: {
+    clientId?: string;
+    bookingId?: string;
+    leadId?: string;
+  },
+): Promise<RoofDocumentRecord[] | null> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return null;
 
   let query = supabase
     .from('roof_documents')
     .select('*')
+    .eq('workspace_id', workspaceId)
     .order('created_at', { ascending: false });
 
   if (filter?.clientId) query = query.eq('client_id', filter.clientId);
@@ -1074,23 +1299,32 @@ export async function getRoofDocumentSignedUrlFromSupabase(
   return data.signedUrl;
 }
 
-export async function deleteRoofDocumentFromSupabase(docId: string): Promise<boolean> {
+export async function deleteRoofDocumentFromSupabase(
+  workspaceId: string,
+  docId: string,
+): Promise<boolean> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return false;
   const { data: row } = await supabase
     .from('roof_documents')
     .select('storage_path')
+    .eq('workspace_id', workspaceId)
     .eq('id', docId)
     .maybeSingle();
 
   if (row?.storage_path) {
     await supabase.storage.from(ROOF_DOCUMENTS_BUCKET).remove([String(row.storage_path)]);
   }
-  const { error } = await supabase.from('roof_documents').delete().eq('id', docId);
+  const { error } = await supabase
+    .from('roof_documents')
+    .delete()
+    .eq('workspace_id', workspaceId)
+    .eq('id', docId);
   return !error;
 }
 
 export async function semanticSearchLeads(
+  workspaceId: string,
   query: string,
   localLeads: Lead[],
   limit = 8,
@@ -1104,6 +1338,7 @@ export async function semanticSearchLeads(
         query_embedding: queryEmbedding,
         match_threshold: 0.12,
         match_count: limit,
+        p_workspace_id: workspaceId,
       });
       if (!error && Array.isArray(data) && data.length > 0) {
         return {

@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { ActivityEvent, Lead, UserProfile } from '../../types/roark';
+import { roarkApi } from '../../lib/api';
 import { cn } from '../../utils/cn';
 import { formatCurrency } from '../../utils/metrics';
 import { ProfileAvatar, RoarkMark } from '../ui/RoarkBrand';
@@ -84,11 +85,37 @@ export function AppShell({
 }: AppShellProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [semanticRankIds, setSemanticRankIds] = useState<string[]>([]);
   const scrollContainerRef = React.useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     scrollContainerRef.current?.scrollTo({ top: 0 });
   }, [activePage]);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!searchOpen || q.length < 2) {
+      setSemanticRankIds([]);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      roarkApi
+        .semanticSearchLeads(q, 6)
+        .then((res) => {
+          if (active) {
+            setSemanticRankIds(res.matches.map((m) => m.leadId));
+          }
+        })
+        .catch(() => {
+          if (active) setSemanticRankIds([]);
+        });
+    }, 180);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [searchOpen, searchQuery]);
 
   const navItems: NavItem[] = [
     { id: 'Overview', label: 'Overview', group: 'operations', shortcut: '1', icon: LayoutGrid },
@@ -138,18 +165,38 @@ export function AppShell({
   const operationsItems = navItems.filter((item) => item.group === 'operations');
   const controlItems = navItems.filter((item) => item.group === 'control');
 
-  const matchingLeads = leads
-    .filter((lead) => {
-      const q = searchQuery.trim().toLowerCase();
+  const matchingLeads = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const textMatches = leads.filter((lead) => {
       if (!q) return true;
       return (
         lead.name.toLowerCase().includes(q) ||
         lead.city.toLowerCase().includes(q) ||
         lead.address.toLowerCase().includes(q) ||
-        lead.roofSummary.toLowerCase().includes(q)
+        lead.roofSummary.toLowerCase().includes(q) ||
+        lead.insuranceCarrier.toLowerCase().includes(q)
       );
-    })
-    .slice(0, 6);
+    });
+    if (semanticRankIds.length === 0) {
+      return textMatches.slice(0, 6);
+    }
+    const merged: Lead[] = [];
+    const seen = new Set<string>();
+    for (const id of semanticRankIds) {
+      const match = leads.find((l) => l.id === id);
+      if (match && !seen.has(match.id)) {
+        seen.add(match.id);
+        merged.push(match);
+      }
+    }
+    for (const lead of textMatches) {
+      if (!seen.has(lead.id)) {
+        seen.add(lead.id);
+        merged.push(lead);
+      }
+    }
+    return merged.slice(0, 6);
+  }, [leads, searchQuery, semanticRankIds]);
 
   return (
     <TooltipProvider delayDuration={120}>
@@ -178,8 +225,7 @@ export function AppShell({
                 </button>
               </TooltipTrigger>
               <TooltipContent side="right" className="flex items-center gap-2">
-                <span>Roark Workspace</span>
-                <span className="font-mono text-[10px] text-[#94A3B8]">DFW</span>
+                <span>{profile.companyName || 'Roark Workspace'}</span>
               </TooltipContent>
             </Tooltip>
 

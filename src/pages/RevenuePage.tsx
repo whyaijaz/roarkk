@@ -1,12 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownUp,
   ArrowUpRight,
   CalendarCheck2,
   CheckCircle2,
   Download,
+  Pencil,
   PhoneCall,
+  Plus,
   Search,
+  Trash2,
   TrendingUp,
 } from 'lucide-react';
 import type { LeadSource, LedgerStatus, RevenueLedgerRow } from '../types/roark';
@@ -32,6 +35,30 @@ import {
 
 interface RevenuePageProps {
   ledger: RevenueLedgerRow[];
+  onCreateLedgerRow?: (payload: {
+    leadName: string;
+    city: string;
+    originalStatus?: string;
+    aiCallDate?: string;
+    bookedDate: string;
+    jobValue: number;
+    roarkFee?: number;
+    status: LedgerStatus;
+    leadSource: LeadSource;
+    roofNotes?: string;
+  }) => Promise<void>;
+  onUpdateLedgerRow?: (
+    rowId: string,
+    updates: {
+      leadName?: string;
+      city?: string;
+      status?: LedgerStatus;
+      jobValue?: number;
+      roarkFee?: number;
+      roofNotes?: string;
+    },
+  ) => Promise<void>;
+  onDeleteLedgerRow?: (rowId: string) => Promise<void>;
 }
 
 const STATUS_PILL_STYLES: Record<LedgerStatus, string> = {
@@ -43,7 +70,12 @@ const STATUS_PILL_STYLES: Record<LedgerStatus, string> = {
 
 type SortKey = 'bookedDate' | 'jobValue' | 'roarkFee';
 
-export function RevenuePage({ ledger }: RevenuePageProps) {
+export function RevenuePage({
+  ledger,
+  onCreateLedgerRow,
+  onUpdateLedgerRow,
+  onDeleteLedgerRow,
+}: RevenuePageProps) {
   const [filters, setFilters] = useState<LedgerFilterOptions>({
     search: '',
     dateRange: 'this_month',
@@ -52,28 +84,71 @@ export function RevenuePage({ ledger }: RevenuePageProps) {
   });
   const [sortKey, setSortKey] = useState<SortKey>('bookedDate');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const [auditRow, setAuditRow] = useState<RevenueLedgerRow | null>(null);
+  const [auditRowId, setAuditRowId] = useState<string | null>(null);
+  const auditRow = useMemo(
+    () => ledger.find((r) => r.id === auditRowId) ?? null,
+    [ledger, auditRowId],
+  );
+  const [editingAudit, setEditingAudit] = useState(false);
+  const [confirmDeleteAudit, setConfirmDeleteAudit] = useState(false);
+  const [auditBusy, setAuditBusy] = useState(false);
+  const [auditForm, setAuditForm] = useState({
+    status: 'Inspection Booked' as LedgerStatus,
+    jobValue: '',
+    roarkFee: '',
+    roofNotes: '',
+  });
+
+  const [addOpen, setAddOpen] = useState(false);
+  const [creatingRow, setCreatingRow] = useState(false);
+  const defaultToday = ledger[0]?.bookedDate || new Date().toISOString().slice(0, 10);
+  const [createForm, setCreateForm] = useState({
+    leadName: '',
+    city: 'Plano, TX',
+    bookedDate: defaultToday,
+    jobValue: '28500',
+    roarkFee: '570',
+    status: 'Inspection Booked' as LedgerStatus,
+    leadSource: 'Storm Reactivation' as LeadSource,
+    roofNotes: '',
+  });
+
+  useEffect(() => {
+    if (auditRow) {
+      setAuditForm({
+        status: auditRow.status,
+        jobValue: String(auditRow.jobValue),
+        roarkFee: String(auditRow.roarkFee),
+        roofNotes: auditRow.roofNotes,
+      });
+    }
+  }, [auditRow]);
 
   const featuredCase = useMemo(
     () => ledger.find((r) => r.isFeaturedRoi) ?? ledger[0],
     [ledger],
   );
 
+  const filterAnchor = useMemo(
+    () => (ledger.some((r) => r.bookedDate.startsWith('2026-12')) ? '2026-12-12' : new Date().toISOString().slice(0, 10)),
+    [ledger],
+  );
+
   const filteredRows = useMemo(() => {
-    const base = filterLedgerRows(ledger, filters);
+    const base = filterLedgerRows(ledger, filters, filterAnchor);
     return [...base].sort((a, b) => {
       const mul = sortDir === 'asc' ? 1 : -1;
       if (sortKey === 'jobValue') return (a.jobValue - b.jobValue) * mul;
       if (sortKey === 'roarkFee') return (a.roarkFee - b.roarkFee) * mul;
       return a.bookedDate.localeCompare(b.bookedDate) * mul;
     });
-  }, [ledger, filters, sortKey, sortDir]);
+  }, [ledger, filters, filterAnchor, sortKey, sortDir]);
 
   const summary = useMemo(() => computeLedgerSummary(filteredRows), [filteredRows]);
 
-  const paidAmount = featuredCase?.roarkFee ?? 797;
-  const recoveredCaseAmount = featuredCase?.jobValue ?? 47000;
-  const caseMultiple = (recoveredCaseAmount / Math.max(1, paidAmount)).toFixed(1);
+  const paidAmount = featuredCase?.roarkFee ?? 0;
+  const recoveredCaseAmount = featuredCase?.jobValue ?? 0;
+  const caseMultiple = paidAmount > 0 ? (recoveredCaseAmount / paidAmount).toFixed(1) : '0.0';
   const feeRatioPct =
     summary.totalJobValue > 0
       ? ((summary.totalRoarkFees / summary.totalJobValue) * 100).toFixed(2)
@@ -144,16 +219,22 @@ export function RevenuePage({ ledger }: RevenuePageProps) {
               .
             </h2>
             <p className="text-sm text-[#A1A7B3] max-w-2xl">
-              Featured reactivation: {featuredCase?.leadName} ({featuredCase?.originalStatus} in
-              CRM). Single-claim return of{' '}
-              <span className="font-mono font-semibold text-white tabular-nums">
-                {caseMultiple}x
-              </span>{' '}
-              · Effective fee ratio across filtered ledger:{' '}
-              <span className="font-mono font-semibold text-[#C7DCF9] tabular-nums">
-                {feeRatioPct}%
-              </span>
-              .
+              {featuredCase ? (
+                <>
+                  Featured reactivation: {featuredCase.leadName} ({featuredCase.originalStatus} in
+                  CRM). Single-claim return of{' '}
+                  <span className="font-mono font-semibold text-white tabular-nums">
+                    {caseMultiple}x
+                  </span>{' '}
+                  · Effective fee ratio across filtered ledger:{' '}
+                  <span className="font-mono font-semibold text-[#C7DCF9] tabular-nums">
+                    {feeRatioPct}%
+                  </span>
+                  .
+                </>
+              ) : (
+                'Log or convert roofing jobs to track verified Roark AI attribution and net ROI.'
+              )}
             </p>
           </div>
 
@@ -262,10 +343,18 @@ export function RevenuePage({ ledger }: RevenuePageProps) {
           </Select>
         </div>
 
-        <Button variant="secondary" onClick={exportCsv}>
-          <Download className="h-4 w-4" />
-          Export CSV
-        </Button>
+        <div className="flex items-center gap-2 shrink-0">
+          {onCreateLedgerRow && (
+            <Button onClick={() => setAddOpen(true)}>
+              <Plus className="h-4 w-4" />
+              Log Attribution
+            </Button>
+          )}
+          <Button variant="secondary" onClick={exportCsv}>
+            <Download className="h-4 w-4" />
+            Export CSV
+          </Button>
+        </div>
       </section>
 
       {/* Fintech Ledger Table */}
@@ -311,7 +400,11 @@ export function RevenuePage({ ledger }: RevenuePageProps) {
               {filteredRows.map((row) => (
                 <tr
                   key={row.id}
-                  onClick={() => setAuditRow(row)}
+                  onClick={() => {
+                    setAuditRowId(row.id);
+                    setEditingAudit(false);
+                    setConfirmDeleteAudit(false);
+                  }}
                   className="transition-colors hover:bg-[#F8FAFD] cursor-pointer"
                 >
                   <td className="py-4 pl-6 pr-4">
@@ -366,7 +459,16 @@ export function RevenuePage({ ledger }: RevenuePageProps) {
       </section>
 
       {/* Verified Attribution Audit Modal */}
-      <Dialog open={!!auditRow} onOpenChange={(o) => !o && setAuditRow(null)}>
+      <Dialog
+        open={!!auditRow}
+        onOpenChange={(o) => {
+          if (!o) {
+            setAuditRowId(null);
+            setEditingAudit(false);
+            setConfirmDeleteAudit(false);
+          }
+        }}
+      >
         <DialogContent className="max-w-lg">
           {auditRow && (
             <>
@@ -448,9 +550,294 @@ export function RevenuePage({ ledger }: RevenuePageProps) {
                     </div>
                   </div>
                 </div>
+
+                {editingAudit && onUpdateLedgerRow && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setAuditBusy(true);
+                      try {
+                        await onUpdateLedgerRow(auditRow.id, {
+                          status: auditForm.status,
+                          jobValue: Number(auditForm.jobValue) || auditRow.jobValue,
+                          roarkFee: Number(auditForm.roarkFee) || auditRow.roarkFee,
+                          roofNotes: auditForm.roofNotes.trim(),
+                        });
+                        setEditingAudit(false);
+                      } finally {
+                        setAuditBusy(false);
+                      }
+                    }}
+                    className="rounded-2xl border border-[#EAECEF] bg-[#FAFBFD] p-3.5 space-y-2.5"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Status</span>
+                        <select
+                          value={auditForm.status}
+                          onChange={(e) =>
+                            setAuditForm({
+                              ...auditForm,
+                              status: e.target.value as LedgerStatus,
+                            })
+                          }
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2 text-xs text-[#111318]"
+                        >
+                          <option value="Inspection Booked">Inspection Booked</option>
+                          <option value="Estimate Sent">Estimate Sent</option>
+                          <option value="Supplement Pending">Supplement Pending</option>
+                          <option value="Closed Won">Closed Won</option>
+                        </select>
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Job Value ($)</span>
+                        <input
+                          type="number"
+                          value={auditForm.jobValue}
+                          onChange={(e) =>
+                            setAuditForm({ ...auditForm, jobValue: e.target.value })
+                          }
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 font-mono text-xs text-[#111318]"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                        <span>Roark Fee ($)</span>
+                        <input
+                          type="number"
+                          value={auditForm.roarkFee}
+                          onChange={(e) =>
+                            setAuditForm({ ...auditForm, roarkFee: e.target.value })
+                          }
+                          className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 font-mono text-xs text-[#111318]"
+                        />
+                      </label>
+                    </div>
+                    <label className="block space-y-1 text-[11px] font-medium text-[#475569]">
+                      <span>Scope / Roof Notes</span>
+                      <input
+                        value={auditForm.roofNotes}
+                        onChange={(e) =>
+                          setAuditForm({ ...auditForm, roofNotes: e.target.value })
+                        }
+                        className="h-9 w-full rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#111318]"
+                      />
+                    </label>
+                    <div className="flex justify-end gap-2 pt-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setEditingAudit(false)}
+                        disabled={auditBusy}
+                      >
+                        Cancel
+                      </Button>
+                      <Button size="sm" type="submit" disabled={auditBusy}>
+                        Save Attribution
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EEF1F6]">
+                  {onUpdateLedgerRow && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setEditingAudit((v) => !v)}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      {editingAudit ? 'Close Edit' : 'Edit Entry'}
+                    </Button>
+                  )}
+                  {onDeleteLedgerRow && (
+                    confirmDeleteAudit ? (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setConfirmDeleteAudit(false)}
+                          disabled={auditBusy}
+                        >
+                          Keep
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={auditBusy}
+                          onClick={async () => {
+                            setAuditBusy(true);
+                            try {
+                              await onDeleteLedgerRow(auditRow.id);
+                              setAuditRowId(null);
+                              setConfirmDeleteAudit(false);
+                            } finally {
+                              setAuditBusy(false);
+                            }
+                          }}
+                        >
+                          Confirm Delete
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setConfirmDeleteAudit(true)}
+                        className="text-[#DC2626] hover:bg-[#FEF2F2]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete Entry
+                      </Button>
+                    )
+                  )}
+                </div>
               </div>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Log Attribution Modal */}
+      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Log Recovered Job Attribution</DialogTitle>
+            <DialogDescription>
+              Record a recovered homeowner contract or inspection onto the ledger.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!onCreateLedgerRow || !createForm.leadName.trim()) return;
+              setCreatingRow(true);
+              try {
+                await onCreateLedgerRow({
+                  leadName: createForm.leadName.trim(),
+                  city: createForm.city.trim(),
+                  bookedDate: createForm.bookedDate,
+                  jobValue: Number(createForm.jobValue) || 24000,
+                  roarkFee: Number(createForm.roarkFee) || 480,
+                  status: createForm.status,
+                  leadSource: createForm.leadSource,
+                  roofNotes: createForm.roofNotes.trim() || 'Verified storm claim',
+                });
+                setCreateForm((prev) => ({ ...prev, leadName: '', roofNotes: '' }));
+                setAddOpen(false);
+              } finally {
+                setCreatingRow(false);
+              }
+            }}
+            className="space-y-3.5"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block space-y-1 text-xs font-medium text-[#475569]">
+                <span>Homeowner / Account</span>
+                <input
+                  required
+                  value={createForm.leadName}
+                  onChange={(e) => setCreateForm({ ...createForm, leadName: e.target.value })}
+                  placeholder="e.g., Mason & Clara Ortiz"
+                  className="w-full h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm text-[#111318]"
+                />
+              </label>
+              <label className="block space-y-1 text-xs font-medium text-[#475569]">
+                <span>City</span>
+                <input
+                  required
+                  value={createForm.city}
+                  onChange={(e) => setCreateForm({ ...createForm, city: e.target.value })}
+                  className="w-full h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm text-[#111318]"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="block space-y-1 text-xs font-medium text-[#475569]">
+                <span>Booked Date</span>
+                <input
+                  type="date"
+                  required
+                  value={createForm.bookedDate}
+                  onChange={(e) => setCreateForm({ ...createForm, bookedDate: e.target.value })}
+                  className="w-full h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm font-mono text-[#111318]"
+                />
+              </label>
+              <label className="block space-y-1 text-xs font-medium text-[#475569]">
+                <span>Job Value ($)</span>
+                <input
+                  type="number"
+                  required
+                  value={createForm.jobValue}
+                  onChange={(e) => setCreateForm({ ...createForm, jobValue: e.target.value })}
+                  className="w-full h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm font-mono text-[#111318]"
+                />
+              </label>
+              <label className="block space-y-1 text-xs font-medium text-[#475569]">
+                <span>Roark Fee ($)</span>
+                <input
+                  type="number"
+                  value={createForm.roarkFee}
+                  onChange={(e) => setCreateForm({ ...createForm, roarkFee: e.target.value })}
+                  className="w-full h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm font-mono text-[#111318]"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block space-y-1 text-xs font-medium text-[#475569]">
+                <span>Attribution Status</span>
+                <select
+                  value={createForm.status}
+                  onChange={(e) =>
+                    setCreateForm({ ...createForm, status: e.target.value as LedgerStatus })
+                  }
+                  className="w-full h-10 rounded-xl border border-[#E2E8F0] bg-white px-3 text-sm text-[#111318]"
+                >
+                  <option value="Inspection Booked">Inspection Booked</option>
+                  <option value="Estimate Sent">Estimate Sent</option>
+                  <option value="Supplement Pending">Supplement Pending</option>
+                  <option value="Closed Won">Closed Won</option>
+                </select>
+              </label>
+              <label className="block space-y-1 text-xs font-medium text-[#475569]">
+                <span>Lead Source</span>
+                <select
+                  value={createForm.leadSource}
+                  onChange={(e) =>
+                    setCreateForm({
+                      ...createForm,
+                      leadSource: e.target.value as LeadSource,
+                    })
+                  }
+                  className="w-full h-10 rounded-xl border border-[#E2E8F0] bg-white px-3 text-sm text-[#111318]"
+                >
+                  <option value="Storm Reactivation">Storm Reactivation</option>
+                  <option value="Commercial TPO">Commercial TPO</option>
+                  <option value="Insurance Claim">Insurance Claim</option>
+                  <option value="Hail Outbound">Hail Outbound</option>
+                  <option value="Aged CRM">Aged CRM</option>
+                  <option value="Missed Call AI">Missed Call AI</option>
+                  <option value="Google LSA">Google LSA</option>
+                </select>
+              </label>
+            </div>
+            <label className="block space-y-1 text-xs font-medium text-[#475569]">
+              <span>Roof Notes</span>
+              <input
+                value={createForm.roofNotes}
+                onChange={(e) => setCreateForm({ ...createForm, roofNotes: e.target.value })}
+                placeholder="Class 4 architectural shingle replacement"
+                className="w-full h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm text-[#111318]"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="secondary" onClick={() => setAddOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creatingRow}>
+                {creatingRow ? 'Saving...' : 'Save Attribution'}
+              </Button>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

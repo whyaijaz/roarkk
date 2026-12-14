@@ -3,6 +3,7 @@ export type AuthProvider = 'email' | 'google';
 
 export interface AuthUser {
   id: string;
+  workspaceId: string;
   name: string;
   email: string;
   companyName: string;

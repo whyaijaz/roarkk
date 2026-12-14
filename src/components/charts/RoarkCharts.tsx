@@ -31,6 +31,9 @@ export function HeroSparklineChart({
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const series = useMemo(() => {
+    if (dailyMetrics.length === 0 && totalRecovered <= 0) {
+      return [];
+    }
     let running = 0;
     const base = dailyMetrics.map((d) => {
       running += d.currentMonth;
@@ -41,16 +44,12 @@ export function HeroSparklineChart({
     });
     if (base.length > 0) {
       base[base.length - 1].value = totalRecovered;
+    } else if (totalRecovered > 0) {
+      base.push({ label: 'Current', value: totalRecovered });
     }
     if (timeframe === '7D') return base.slice(-7);
     if (timeframe === '3M' || timeframe === '1Y' || timeframe === 'ALL') {
-      return [
-        { label: 'Aug', value: Math.round(totalRecovered * 0.54) },
-        { label: 'Sep', value: Math.round(totalRecovered * 0.63) },
-        { label: 'Oct', value: Math.round(totalRecovered * 0.72) },
-        { label: 'Nov', value: Math.round(totalRecovered * 0.84) },
-        ...base.slice(-4),
-      ];
+      return base;
     }
     return base;
   }, [dailyMetrics, timeframe, totalRecovered]);
@@ -61,12 +60,15 @@ export function HeroSparklineChart({
   const padTop = 34;
   const padBottom = 14;
 
-  const minVal = Math.min(...series.map((s) => s.value)) * 0.82;
-  const maxVal = Math.max(...series.map((s) => s.value), 1) * 1.04;
+  const minVal = series.length > 0 ? Math.min(...series.map((s) => s.value)) * 0.82 : 0;
+  const maxVal = series.length > 0 ? Math.max(...series.map((s) => s.value), 1) * 1.04 : 100;
   const span = Math.max(1, maxVal - minVal);
 
   const coords = series.map((pt, idx) => ({
-    x: padX + (idx / Math.max(1, series.length - 1)) * (width - padX * 2),
+    x:
+      series.length === 1
+        ? width / 2
+        : padX + (idx / Math.max(1, series.length - 1)) * (width - padX * 2),
     y: padTop + (1 - (pt.value - minVal) / span) * (height - padTop - padBottom),
     ...pt,
   }));
@@ -83,86 +85,95 @@ export function HeroSparklineChart({
   return (
     <div className="flex flex-col justify-between h-full">
       <div className="relative w-full h-[152px] select-none">
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-full overflow-visible"
-          role="img"
-          aria-label="Upward revenue recovery sparkline chart"
-        >
-          <defs>
-            <linearGradient id="roarkHeroArea" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#3B82F6" stopOpacity="0.22" />
-              <stop offset="100%" stopColor="#3B82F6" stopOpacity="0.01" />
-            </linearGradient>
-          </defs>
+        {series.length === 0 ? (
+          <div className="h-full w-full flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#3B82F6]/25 bg-white/40 px-4 text-center">
+            <p className="text-xs font-semibold text-[#1E3A8A]">No attributed revenue recorded yet</p>
+            <p className="mt-1 text-[11px] text-[#475569]">
+              Add leads, schedule inspections, or log closed jobs to track monthly recovery.
+            </p>
+          </div>
+        ) : (
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            className="w-full h-full overflow-visible"
+            role="img"
+            aria-label="Upward revenue recovery sparkline chart"
+          >
+            <defs>
+              <linearGradient id="roarkHeroArea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#3B82F6" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#3B82F6" stopOpacity="0.01" />
+              </linearGradient>
+            </defs>
 
-          {[0.3, 0.6, 0.9].map((ratio) => (
-            <line
-              key={ratio}
-              x1={padX}
-              y1={padTop + ratio * (height - padTop - padBottom)}
-              x2={width - padX}
-              y2={padTop + ratio * (height - padTop - padBottom)}
-              stroke="#3B82F6"
-              strokeOpacity="0.08"
-              strokeDasharray="3 4"
-            />
-          ))}
-
-          {areaPath && <path d={areaPath} fill="url(#roarkHeroArea)" />}
-          {linePath && (
-            <path
-              d={linePath}
-              fill="none"
-              stroke="#3B82F6"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            />
-          )}
-
-          {activePt && (
-            <>
+            {[0.3, 0.6, 0.9].map((ratio) => (
               <line
-                x1={activePt.x}
-                y1={activePt.y}
-                x2={activePt.x}
-                y2={height}
+                key={ratio}
+                x1={padX}
+                y1={padTop + ratio * (height - padTop - padBottom)}
+                x2={width - padX}
+                y2={padTop + ratio * (height - padTop - padBottom)}
                 stroke="#3B82F6"
-                strokeOpacity="0.32"
-                strokeDasharray="3 3"
+                strokeOpacity="0.08"
+                strokeDasharray="3 4"
               />
-              <circle
-                cx={activePt.x}
-                cy={activePt.y}
-                r="8"
-                fill="#3B82F6"
-                fillOpacity="0.16"
-              />
-              <circle
-                cx={activePt.x}
-                cy={activePt.y}
-                r="4.5"
-                fill="#3B82F6"
-                stroke="#FFFFFF"
-                strokeWidth="2.2"
-              />
-            </>
-          )}
+            ))}
 
-          {coords.map((pt, i) => (
-            <rect
-              key={pt.label + i}
-              x={pt.x - width / coords.length / 2}
-              y={0}
-              width={width / coords.length}
-              height={height}
-              fill="transparent"
-              className="cursor-crosshair"
-              onMouseEnter={() => setHoverIdx(i)}
-              onMouseLeave={() => setHoverIdx(null)}
-            />
-          ))}
-        </svg>
+            {areaPath && <path d={areaPath} fill="url(#roarkHeroArea)" />}
+            {linePath && (
+              <path
+                d={linePath}
+                fill="none"
+                stroke="#3B82F6"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+              />
+            )}
+
+            {activePt && (
+              <>
+                <line
+                  x1={activePt.x}
+                  y1={activePt.y}
+                  x2={activePt.x}
+                  y2={height}
+                  stroke="#3B82F6"
+                  strokeOpacity="0.32"
+                  strokeDasharray="3 3"
+                />
+                <circle
+                  cx={activePt.x}
+                  cy={activePt.y}
+                  r="8"
+                  fill="#3B82F6"
+                  fillOpacity="0.16"
+                />
+                <circle
+                  cx={activePt.x}
+                  cy={activePt.y}
+                  r="4.5"
+                  fill="#3B82F6"
+                  stroke="#FFFFFF"
+                  strokeWidth="2.2"
+                />
+              </>
+            )}
+
+            {coords.map((pt, i) => (
+              <rect
+                key={pt.label + i}
+                x={pt.x - width / Math.max(1, coords.length) / 2}
+                y={0}
+                width={width / Math.max(1, coords.length)}
+                height={height}
+                fill="transparent"
+                className="cursor-crosshair"
+                onMouseEnter={() => setHoverIdx(i)}
+                onMouseLeave={() => setHoverIdx(null)}
+              />
+            ))}
+          </svg>
+        )}
 
         {activePt && (
           <div
@@ -199,7 +210,7 @@ export function HeroSparklineChart({
           ))}
         </div>
         <span className="text-[11px] font-medium text-[#64748B] tabular-nums">
-          {activePt?.label}
+          {activePt?.label ?? 'Live rollup'}
         </span>
       </div>
     </div>
@@ -243,13 +254,13 @@ export function RevenueComparisonAreaChart({
   const plotH = height - padTop - padBottom;
 
   const currentCoords = points.map((p, idx) => ({
-    x: padLeft + (idx / Math.max(1, points.length - 1)) * plotW,
+    x: points.length === 1 ? padLeft + plotW / 2 : padLeft + (idx / Math.max(1, points.length - 1)) * plotW,
     y: padTop + (1 - p.current / maxVal) * plotH,
     ...p,
   }));
 
   const prevCoords = points.map((p, idx) => ({
-    x: padLeft + (idx / Math.max(1, points.length - 1)) * plotW,
+    x: points.length === 1 ? padLeft + plotW / 2 : padLeft + (idx / Math.max(1, points.length - 1)) * plotW,
     y: padTop + (1 - p.previous / maxVal) * plotH,
     ...p,
   }));
@@ -311,7 +322,15 @@ export function RevenueComparisonAreaChart({
         </div>
       </div>
 
-      <div className="relative w-full h-[228px] select-none">
+      {points.length === 0 ? (
+        <div className="h-[228px] rounded-2xl border border-dashed border-[#E2E8F0] bg-[#FAFBFD] flex flex-col items-center justify-center px-6 text-center">
+          <p className="text-sm font-semibold text-[#111318]">Daily comparison starts once jobs are logged</p>
+          <p className="mt-1 text-xs text-[#64748B]">
+            Revenue attribution entries and scheduled inspections automatically roll up into this trendline.
+          </p>
+        </div>
+      ) : (
+        <div className="relative w-full h-[228px] select-none">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="w-full h-full overflow-visible"
@@ -424,12 +443,13 @@ export function RevenueComparisonAreaChart({
             <p className="font-mono tabular-nums text-white">
               This mo: <span className="font-bold">{formatCurrency(hovered.current)}</span>
             </p>
-            <p className="font-mono tabular-nums text-[#94A3B8]">
+          <p className="font-mono tabular-nums text-[#94A3B8]">
               Last mo: {formatCurrency(hovered.previous)}
             </p>
           </div>
         )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

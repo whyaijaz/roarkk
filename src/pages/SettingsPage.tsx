@@ -6,6 +6,7 @@ import {
   Link2,
   Lock,
   Plus,
+  RefreshCw,
   Trash2,
   User,
   UserPlus,
@@ -43,6 +44,7 @@ interface SettingsPageProps {
   onUpdateProfile: (updates: Partial<UserProfile>) => Promise<void>;
   onChangePassword?: (currentPassword: string, newPassword: string) => Promise<void>;
   onToggleIntegration: (integrationId: string, connected: boolean) => Promise<void>;
+  onSyncIntegration?: (integrationId: string) => Promise<void>;
   onUpsertTeamMember: (member: Omit<TeamMember, 'id'> & { id?: string }) => Promise<void>;
   onRemoveTeamMember: (memberId: string) => Promise<void>;
   onUpdateBilling: (updates: Partial<BillingState>) => Promise<void>;
@@ -105,11 +107,13 @@ export function SettingsPage({
   onUpdateProfile,
   onChangePassword,
   onToggleIntegration,
+  onSyncIntegration,
   onUpsertTeamMember,
   onRemoveTeamMember,
   onUpdateBilling,
 }: SettingsPageProps) {
   const [activeSection, setActiveSection] = useState<SettingsSection>(initialSection);
+  const [syncingId, setSyncingId] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveSection(initialSection);
@@ -519,14 +523,36 @@ export function SettingsPage({
                     />
                   </div>
 
-                  <div className="pt-3 border-t border-[#F3F5F8] flex items-center justify-between text-xs text-[#64748B]">
+                  <div className="pt-3 border-t border-[#F3F5F8] flex items-center justify-between gap-2 text-xs text-[#64748B]">
                     <span className="inline-flex items-center gap-1.5">
                       <Link2 className="h-3.5 w-3.5" />
                       {item.connected ? `Synced ${item.lastSync}` : 'Disconnected'}
                     </span>
-                    <span className="font-mono tabular-nums text-[#111318] font-medium">
-                      {item.syncedRecords.toLocaleString()} records
-                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-mono tabular-nums text-[#111318] font-medium">
+                        {item.syncedRecords.toLocaleString()} records
+                      </span>
+                      {item.connected && onSyncIntegration && (
+                        <button
+                          type="button"
+                          disabled={syncingId === item.id}
+                          onClick={async () => {
+                            setSyncingId(item.id);
+                            try {
+                              await onSyncIntegration(item.id);
+                            } finally {
+                              setSyncingId(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] px-2 py-1 text-[11px] font-semibold text-[#111318] hover:bg-[#F1F5F9] cursor-pointer disabled:opacity-55"
+                        >
+                          <RefreshCw
+                            className={`h-3 w-3 ${syncingId === item.id ? 'animate-spin' : ''}`}
+                          />
+                          {syncingId === item.id ? 'Syncing' : 'Sync'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -699,7 +725,7 @@ export function SettingsPage({
                 />
               </div>
               <p className="text-[11px] text-[#716443] font-mono tabular-nums">
-                {seatPct}% seat capacity allocated across DFW operations
+                {seatPct}% seat capacity allocated across workspace operations
               </p>
             </div>
             </div>
